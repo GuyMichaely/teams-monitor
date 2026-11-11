@@ -14,7 +14,7 @@ The user asked to restart from a minimal system. On the `mvp` branch:
 - The tray app stays; its Keep screen on feature was removed by user request.
 - Everything removed is preserved at tag `archive/agentic-2026-11-10` (agentic HEAD) and `archive/main-2026-11-10` (main at the time).
 - `main` must stay unaffected: it is the user's live installation while the MVP is developed. Do not merge, push or deploy to main without an explicit decision.
-- This folder (`C:/Users/GuyMichaely/projects/teams-monitor-agentic`) is the permanent manually managed worktree behind the **TM — Agentic** shortcut. Quit the prod tray before starting this one; both use GUI port 8090 and the same tunnel.
+- This folder (`C:/Users/GuyMichaely/projects/teams-monitor-agentic`) is the permanent manually managed worktree behind the **TM — MVP** shortcut (launched with the legacy `--agentic` flag, which only selects the label). Quit the prod tray before starting this one; both use GUI port 8090 and the same tunnel.
 
 ## Android app
 

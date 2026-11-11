@@ -35,7 +35,7 @@ alerts:
 
 ## Running
 
-Normal startup is the tray app: the **TM — Agentic** desktop shortcut for this folder (or `bun run desktop`). It starts the supervised GUI, the monitor and the tunnel. Build/rebuild it with `bun run desktop:install` (quit the tray first). From a terminal, `bun run system:start | system:stop | system:restart | system:status | system:quit` control the installed tray.
+Normal startup is the tray app: the **TM — MVP** desktop shortcut for this folder (or `bun run desktop`). It starts the supervised GUI, the monitor and the tunnel. Build/rebuild it with `bun run desktop:install` (quit the tray first). From a terminal, `bun run system:start | system:stop | system:restart | system:status | system:quit` control the installed tray.
 
 Without the tray:
 

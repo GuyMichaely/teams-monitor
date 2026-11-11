@@ -12,7 +12,7 @@ $shell = New-Object -ComObject WScript.Shell
 $separator = [char]0x2014
 $entries = @(
     @{ Name="TM $separator Prod"; Root=$prodRoot; Arguments='' },
-    @{ Name="TM $separator Agentic"; Root=$agenticRoot; Arguments='--agentic' }
+    @{ Name="TM $separator MVP"; Root=$agenticRoot; Arguments='--agentic' }
 )
 # Validate all targets before writing either shortcut. No launch or ownership changes.
 foreach ($entry in $entries) {
