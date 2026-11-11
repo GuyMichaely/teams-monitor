@@ -6,14 +6,21 @@ export const readReceipt = messages => ({ count: messages.length, hash: createHa
 
 // Teams retains selected/read rows in its Unread view. The accessible unread
 // marker, not membership in that view (nor bold styling), is authoritative.
+// threadId is Teams' chat ID (the last segment of the row's tree value), e.g.
+// "19:a_b@unq.gbl.spaces" for a one-on-one chat; null when Teams omits it.
 export function unreadRailFromDocument(doc) {
   if (!doc.getElementById('chat_list_unread_text')) throw Error('Teams unread indicator unavailable');
   return [...doc.querySelectorAll('[role="treeitem"]')]
     .filter(row => !row.querySelector('[role="treeitem"]') && row.querySelector('time'))
-    .map(row => ({ name: (row.innerText || '').split('\n')[0].replace(/\s+/g, ' ').trim(),
-      unread: (row.getAttribute('aria-labelledby') || '').split(/\s+/).includes('chat_list_unread_text') }));
+    .map(row => {
+      const value = row.getAttribute('data-fui-tree-item-value') || row.querySelector('[data-fui-tree-item-value]')?.getAttribute('data-fui-tree-item-value') || '';
+      const threadId = value.split('/').pop().split('|').pop() || null;
+      return { name: (row.innerText || '').split('\n')[0].replace(/\s+/g, ' ').trim(), threadId,
+        unread: (row.getAttribute('aria-labelledby') || '').split(/\s+/).includes('chat_list_unread_text') };
+    });
 }
 
+/** Unread chats as [{ name, threadId }], unique by name. */
 export async function unreadChatsOnSession(session) {
   // Teams can cache the filtered rail in either direction: a read row remains,
   // or an unread row appears only after reapplying the filter. Refresh every
@@ -25,7 +32,9 @@ export async function unreadChatsOnSession(session) {
   if (!enabled.ok) throw Error('Teams Unread filter unavailable');
   await settle(500);
   const rows = await evalOnPage(session, `(${unreadRailFromDocument})(document)`);
-  return [...new Set(rows.filter(row => row.unread && row.name).map(row => row.name))];
+  const chats = new Map();
+  for (const row of rows) if (row.unread && row.name && !chats.has(row.name)) chats.set(row.name, { name: row.name, threadId: row.threadId });
+  return [...chats.values()];
 }
 
 // Runs inside Teams. Menus are bound to their exact rail row through ARIA.

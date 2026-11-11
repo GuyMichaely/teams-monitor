@@ -22,7 +22,7 @@ import { unreadChatsOnSession, markReadOnSession } from './teams-read-state.mjs'
 const settle = (ms = 600) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Return the names of chats that currently have unread messages.
+ * Return chats that currently have unread messages, as [{ name, threadId }].
  * Ensures the rail's "Unread" filter is on (it stays on for the whole session —
  * see file header) and snapshots the filtered rail. Read-only w.r.t. message
  * content (does not open chats).

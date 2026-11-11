@@ -112,52 +112,12 @@ namespace TeamsMonitorDesktop {
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry entry);
     }
 
-    // Execution requests belong to a thread; acquire and clear on the WinForms UI thread.
-    sealed class KeepAwake : IDisposable {
-        const uint Continuous = 0x80000000, SystemRequired = 0x1, DisplayRequired = 0x2;
-        readonly Func<uint, uint> request;
-        readonly int ownerThread = Thread.CurrentThread.ManagedThreadId;
-        public bool Active { get; private set; }
-        public bool Failed { get; private set; }
-        public KeepAwake() : this(SetThreadExecutionState) { }
-        internal KeepAwake(Func<uint, uint> nativeRequest) { request = nativeRequest; }
-        public bool SetActive(bool active) {
-            if (Thread.CurrentThread.ManagedThreadId != ownerThread) throw new InvalidOperationException("KEEP_AWAKE_WRONG_THREAD");
-            if (Active == active && !Failed) return true;
-            if (request(Continuous | (active ? SystemRequired | DisplayRequired : 0)) == 0) {
-                Failed = true; return false;
-            }
-            Active = active; Failed = false; return true;
-        }
-        public void Dispose() { SetActive(false); }
-        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
-    }
-
     public class TrayWindow : Form {
         public bool Quitting;
         protected override void OnFormClosing(FormClosingEventArgs e) {
             if (!Quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
             base.OnFormClosing(e);
         }
-    }
-
-    // A local save signal, not a timer or file watcher. No event is created by the sender.
-    sealed class AwakeSignal : IDisposable {
-        readonly EventWaitHandle changed;
-        readonly RegisteredWaitHandle registration;
-        public AwakeSignal(string root, Action handler) {
-            changed = new EventWaitHandle(false, EventResetMode.AutoReset, Program.InstanceName(root) + "_awake_changed");
-            registration = ThreadPool.RegisterWaitForSingleObject(changed, delegate(object state, bool timedOut) { handler(); }, null, Timeout.Infinite, false);
-        }
-        public static int Send(string root) {
-            try {
-                EventWaitHandle existing;
-                if (!EventWaitHandle.TryOpenExisting(Program.InstanceName(root) + "_awake_changed", out existing)) return 2;
-                using (existing) { existing.Set(); }
-                return 0;
-            } catch { return 3; }
-        }
-        public void Dispose() { registration.Unregister(null); changed.Dispose(); }
     }
 
     // Checkout/session-scoped IPC. Only the current Windows user can connect;
@@ -224,20 +184,16 @@ namespace TeamsMonitorDesktop {
         readonly NotifyIcon tray;
         readonly TrayWindow window = new TrayWindow();
         readonly Label status = new Label();
-        readonly Label awakeStatus = new Label();
-        readonly KeepAwake keepAwake = new KeepAwake();
         readonly Button start = new Button();
         readonly Button stop = new Button();
         readonly Button quit = new Button();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        readonly AwakeSignal awakeSignal;
         readonly TrayCommands commands;
         readonly SemaphoreSlim commandGate = new SemaphoreSlim(1, 1);
         int commandCount;
         string startError;
         Process supervisor;
-        bool busy, quitting, quitPending, disposed, systemStopped, awakePolicyPending, stackHealthy, keepAwakeEnabled = true;
-        Task awakePolicyTask;
+        bool busy, quitting, quitPending, disposed, systemStopped, stackHealthy;
         CancellationTokenSource startup;
         // Self-test injection only; the installed app always uses real local control/processes.
         Func<string, int, CancellationToken, Task<Dictionary<string, object>>> testControl;
@@ -255,8 +211,6 @@ namespace TeamsMonitorDesktop {
             window.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             status.SetBounds(20, 18, 420, 108); status.Text = "Starting system…";
             status.AutoSize = false; window.Controls.Add(status);
-            awakeStatus.SetBounds(20, 128, 420, 20); awakeStatus.Font = new Font("Segoe UI", 9);
-            awakeStatus.Text = "Keep awake: Off"; window.Controls.Add(awakeStatus);
             AddButton("Open dashboard", 20, 150, delegate { Open(dashboard); });
             AddButton("Open logs", 235, 150, delegate { Open(Path.Combine(root, "data")); });
             start.Text = "Start system"; StyleButton(start); start.SetBounds(20, 195, 200, 34); start.Click += async delegate { await Start(); }; window.Controls.Add(start);
@@ -270,22 +224,12 @@ namespace TeamsMonitorDesktop {
             menu.Items.Add("Quit TM", null, async delegate { await Quit(); });
             tray = new NotifyIcon { Icon = window.Icon, Text = window.Text + " — starting", ContextMenuStrip = menu, Visible = true };
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Show(); };
-            // Force the handle now so save notifications can always marshal to its UI thread.
+            // Force the handle now so pipe commands can always marshal to its UI thread.
             var windowHandle = window.Handle;
             commands = new TrayCommands(root, DispatchCommand, delegate(string action) {
                 if (action != "quit") return;
                 try { window.BeginInvoke(new Action(async delegate { await Quit(); })); }
                 catch (InvalidOperationException) { }
-            });
-            awakeSignal = new AwakeSignal(root, delegate {
-                try {
-                    window.BeginInvoke(new Action(async delegate {
-                        if (quitting || disposed) return;
-                        Log("keep_awake_save_signal");
-                        try { await ReadAwakePolicy(); }
-                        catch { awakeStatus.Text = "Keep awake: Setting update failed — save again"; }
-                    }));
-                } catch (InvalidOperationException) { }
             });
             timer.Interval = 5000; timer.Tick += async delegate {
                 if (show.WaitOne(0)) Show();
@@ -293,7 +237,7 @@ namespace TeamsMonitorDesktop {
             }; timer.Start();
             window.Shown += async delegate { await Start(); };
             window.FormClosing += delegate(object sender, FormClosingEventArgs e) {
-                if (e.CloseReason != CloseReason.UserClosing) { Log("windows_session_ending"); SetAwake(false); job.Dispose(); }
+                if (e.CloseReason != CloseReason.UserClosing) { Log("windows_session_ending"); job.Dispose(); }
             };
         }
         Button AddButton(string label, int x, int y, EventHandler action) {
@@ -360,14 +304,6 @@ namespace TeamsMonitorDesktop {
                 return CommandStatus(success, success ? null : "STACK_NOT_READY");
             } finally { commandGate.Release(); commandCount--; }
         }
-        void SetAwake(bool active) {
-            active = active && !quitting && !disposed && !systemStopped;
-            bool wasActive = keepAwake.Active, wasFailed = keepAwake.Failed;
-            bool success = keepAwake.SetActive(active);
-            awakeStatus.Text = success ? (active ? "Keep awake: Active (display and system)" : "Keep awake: Off") : "Keep awake: Failed — check logs";
-            if (wasActive != keepAwake.Active || wasFailed != keepAwake.Failed)
-                Log(success ? "keep_awake_" + (active ? "enabled" : "released") : "keep_awake_request_failed requested=" + active);
-        }
         void Log(string message) {
             try {
                 string path = Path.Combine(logs, "tray.log");
@@ -376,24 +312,6 @@ namespace TeamsMonitorDesktop {
                 }
                 File.AppendAllText(path, DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine);
             } catch { }
-        }
-        Task ReadAwakePolicy() {
-            awakePolicyPending = true;
-            if (awakePolicyTask == null || awakePolicyTask.IsCompleted) awakePolicyTask = ReadAwakePolicyLoop();
-            return awakePolicyTask;
-        }
-        async Task ReadAwakePolicyLoop() {
-            // Coalesce saves, but reread if another signal arrives during the config read.
-            while (awakePolicyPending && !quitting && !disposed) {
-                awakePolicyPending = false;
-                try {
-                    var policy = await Control("awake-policy");
-                    if (quitting || disposed) return;
-                    if (awakePolicyPending) continue;
-                    keepAwakeEnabled = Convert.ToBoolean(policy["enabled"]);
-                    SetAwake(keepAwakeEnabled && supervisor != null && !supervisor.HasExited);
-                } catch { Log("keep_awake_policy_read_failed save_again_required"); throw; }
-            }
         }
         async Task<Dictionary<string, object>> Control(string action, int ownerPid = 0, CancellationToken cancellation = default(CancellationToken)) {
             if (testControl != null) return await testControl(action, ownerPid, cancellation);
@@ -426,9 +344,6 @@ namespace TeamsMonitorDesktop {
             Exception startupError = null;
             try {
                 try {
-                var policy = await Control("awake-policy", 0, cancellation);
-                cancellation.ThrowIfCancellationRequested(); keepAwakeEnabled = Convert.ToBoolean(policy["enabled"]);
-                SetAwake(keepAwakeEnabled);
                 if (supervisor != null && !supervisor.HasExited) {
                     await Control("resume-components", 0, cancellation); cancellation.ThrowIfCancellationRequested(); Log("components_resumed"); return;
                 }
@@ -483,24 +398,21 @@ namespace TeamsMonitorDesktop {
                 }
             } finally {
                 startup.Dispose(); startup = null;
-                SetAwake(keepAwakeEnabled && supervisor != null && !supervisor.HasExited);
                 busy = false; start.Enabled = !quitting; stop.Text = "Stop system"; stop.Enabled = !quitting && supervisor != null;
             }
         }
         void CancelStartup() {
             if (startup == null || startup.IsCancellationRequested) return;
-            systemStopped = true; stop.Enabled = false; SetAwake(false);
+            systemStopped = true; stop.Enabled = false;
             status.Text = "Cancelling startup…"; tray.Text = window.Text + " — stopping"; Log("startup_cancel_requested");
             startup.Cancel();
         }
         async Task StopOwnedTree() {
-            SetAwake(false);
             try {
             if (supervisor != null) {
                 try { await Control("stop-owned", supervisor.Id); } catch { Log("api_stop_unavailable owned_tree_will_stop"); }
                 await Task.Run(() => supervisor.WaitForExit(5000));
             }
-            if (awakePolicyTask != null) try { await awakePolicyTask; } catch { }
             } finally {
             job.Dispose();
             if (supervisor != null) { supervisor.Dispose(); supervisor = null; }
@@ -527,7 +439,6 @@ namespace TeamsMonitorDesktop {
             stackHealthy = false;
             try {
                 if (supervisor == null || supervisor.HasExited) {
-                    SetAwake(false);
                     if (systemStopped) {
                         status.Text = "System stopped.\nClick Start system to start it again.";
                         tray.Text = window.Text + " — stopped"; return;
@@ -550,7 +461,6 @@ namespace TeamsMonitorDesktop {
         async Task Quit() {
             if (quitting) return; quitting = true; timer.Stop(); quit.Enabled = false;
             CancelStartup(); start.Enabled = false; stop.Enabled = false;
-            SetAwake(false);
             Log("quit_requested"); status.Text = "Stopping system…"; tray.Text = window.Text + " — stopping";
             // Let an in-progress start/status operation finish before disposing its job.
             while (busy) await Task.Delay(100);
@@ -558,7 +468,7 @@ namespace TeamsMonitorDesktop {
             tray.Visible = false; window.Quitting = true; window.Close(); Application.ExitThread();
         }
         public void Run() { Application.Run(window); }
-        public void Dispose() { disposed = true; commands.Dispose(); awakeSignal.Dispose(); keepAwake.Dispose(); timer.Dispose(); tray.Dispose(); job.Dispose(); if (supervisor != null) supervisor.Dispose(); window.Dispose(); }
+        public void Dispose() { disposed = true; commands.Dispose(); timer.Dispose(); tray.Dispose(); job.Dispose(); if (supervisor != null) supervisor.Dispose(); window.Dispose(); }
         internal static void TestStartupCancellation(string home) {
             string runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".bun", "bin", "bun.exe");
             foreach (string phase in new[] { "prepare", "status", "start-components", "quit" }) {
@@ -583,7 +493,7 @@ namespace TeamsMonitorDesktop {
                     if (phase == "quit") closing = app.Quit(); else app.CancelStartup();
                     PumpUntil(delegate { return starting.IsCompleted && (closing == null || closing.IsCompleted); }, "Cancellation did not finish promptly.");
                     starting.GetAwaiter().GetResult(); if (closing != null) closing.GetAwaiter().GetResult();
-                    if (app.startup != null || app.supervisor != null || app.keepAwake.Active || !app.systemStopped || app.busy) throw new Exception("Cancelled startup left active state.");
+                    if (app.startup != null || app.supervisor != null || !app.systemStopped || app.busy) throw new Exception("Cancelled startup left active state.");
                     if (child != null) { if (!child.WaitForExit(2000)) throw new Exception("Cancelled startup left an owned process alive."); child.Dispose(); }
                     if (phase == "quit") { if (!app.window.IsDisposed || app.tray.Visible) throw new Exception("Quit during startup must close window/tray."); }
                     else {
@@ -659,10 +569,6 @@ namespace TeamsMonitorDesktop {
         }
         [STAThread] public static int Main(string[] args) {
             string root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ".."));
-#if AWAKE_SIGNAL_ONLY
-            // Separate executable: an older tray build must never mistake a signal for launch.
-            return AwakeSignal.Send(root);
-#else
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             string bun = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".bun", "bin", "bun.exe");
@@ -686,7 +592,6 @@ namespace TeamsMonitorDesktop {
                 MessageBox.Show("TM could not start (" + error.GetType().Name + ").\nCheck the installation and data/desktop logs.", "TM", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
-#endif
         }
         static void RecordFatal(string root, Exception error) {
             try {
@@ -700,39 +605,14 @@ namespace TeamsMonitorDesktop {
             } catch { }
         }
         static void SelfTest(string report) {
-            SelfTestSaveSignal(report);
             TrayApplication.TestStartupCancellation(Path.GetDirectoryName(report));
             TrayApplication.TestCommandBridge(Path.GetDirectoryName(report));
-            var requests = new List<uint>();
-            var awake = new KeepAwake(delegate(uint flags) { requests.Add(flags); return 0x80000000; });
-            awake.SetActive(true); awake.SetActive(true);
             // Real WinForms close behavior and a suspended child/descendant ownership test.
             using (var window = new TrayWindow()) {
                 window.Show(); window.Close();
                 if (window.IsDisposed || window.Visible) throw new Exception("Window close must hide, not quit.");
-                if (!awake.Active || requests.Count != 1) throw new Exception("Hiding must retain keep-awake request.");
                 window.Quitting = true; window.Close();
                 if (!window.IsDisposed) throw new Exception("Explicit quit must close.");
-            }
-            awake.SetActive(false); awake.SetActive(true); awake.Dispose(); awake.Dispose();
-            if (awake.Active || requests.Count != 4 || requests[0] != 0x80000003 || requests[1] != 0x80000000 || requests[2] != 0x80000003 || requests[3] != 0x80000000)
-                throw new Exception("Keep-awake start/stop/restart/disposal flags failed.");
-            Exception wrongThread = null;
-            var otherThread = new Thread(delegate() { try { awake.SetActive(true); } catch (Exception error) { wrongThread = error; } });
-            otherThread.Start(); otherThread.Join();
-            if (!(wrongThread is InvalidOperationException) || requests.Count != 4) throw new Exception("Keep-awake must reject cross-thread use.");
-            bool fail = true;
-            using (var retry = new KeepAwake(delegate(uint flags) { return fail ? 0u : 0x80000000u; })) {
-                if (retry.SetActive(true) || retry.Active || !retry.Failed) throw new Exception("Failed request must not claim active.");
-                fail = false;
-                if (!retry.SetActive(true) || !retry.Active || retry.Failed) throw new Exception("Keep-awake retry failed.");
-                fail = true;
-                if (retry.SetActive(false) || !retry.Active || !retry.Failed) throw new Exception("Failed release must remain retryable.");
-                fail = false;
-                if (!retry.SetActive(false) || retry.Active) throw new Exception("Keep-awake release retry failed.");
-            }
-            using (var real = new KeepAwake()) {
-                if (!real.SetActive(true) || !real.SetActive(false)) throw new Exception("Windows keep-awake acquire/release failed.");
             }
             string temp = Path.GetDirectoryName(report), childPidFile = report + ".child";
             Process parent, child;
@@ -759,42 +639,7 @@ namespace TeamsMonitorDesktop {
                 if (!first || second) throw new Exception("Duplicate launch lock failed.");
                 one.ReleaseMutex();
             }
-            File.WriteAllText(report, "Passed: named-pipe start/status/restart/stop/quit, invalid command rejection, status during startup and stop cancellation; startup cancellation before launch/during health wait/component start, restart after cancel, quit during startup; immediate save signal from helper to UI thread, on/off, absent listener; keep-awake Windows acquire/release, flags, hide retention, stop/restart, failure retries and disposal; close hides; explicit quit closes; child starts in owned job; descendants inherit; job disposal stops entire tree; duplicate launch is locked.");
-        }
-        static void SelfTestSaveSignal(string report) {
-            // A copied helper derives this private home, never the actual installed tray's event.
-            string home = Path.Combine(Path.GetDirectoryName(report), "signal-home");
-            string bin = Path.Combine(home, "data", "desktop"); Directory.CreateDirectory(bin);
-            string helper = Path.Combine(bin, "TM-signal.exe");
-            File.Copy(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "TM-signal.exe"), helper, true);
-            int ownerThread = Thread.CurrentThread.ManagedThreadId, applied = 0;
-            bool enabled = false;
-            var requests = new List<uint>();
-            using (var window = new TrayWindow())
-            using (var awake = new KeepAwake(delegate(uint flags) { requests.Add(flags); return 0x80000000; })) {
-                var handle = window.Handle;
-                using (var signal = new AwakeSignal(home, delegate {
-                    window.BeginInvoke(new Action(delegate {
-                        if (Thread.CurrentThread.ManagedThreadId != ownerThread) throw new Exception("Signal must apply on UI thread.");
-                        awake.SetActive(enabled); applied++;
-                    }));
-                })) {
-                    foreach (bool next in new[] { true, false, true, false }) {
-                        enabled = next; int previous = applied;
-                        using (var sender = Process.Start(new ProcessStartInfo(helper) { UseShellExecute = false, CreateNoWindow = true })) {
-                            if (!sender.WaitForExit(2000) || sender.ExitCode != 0) throw new Exception("Save helper must signal an existing listener promptly.");
-                        }
-                        var deadline = Stopwatch.StartNew();
-                        while (applied == previous && deadline.ElapsedMilliseconds < 2000) { Application.DoEvents(); Thread.Sleep(5); }
-                        if (applied != previous + 1 || awake.Active != next) throw new Exception("Save must apply without a refresh timer.");
-                    }
-                    if (requests.Count != 4) throw new Exception("On/off signals must all reach keep-awake.");
-                }
-                using (var sender = Process.Start(new ProcessStartInfo(helper) { UseShellExecute = false, CreateNoWindow = true })) {
-                    if (!sender.WaitForExit(2000) || sender.ExitCode != 2) throw new Exception("An absent tray must not be launched or treated as notified.");
-                }
-                window.Quitting = true;
-            }
+            File.WriteAllText(report, "Passed: named-pipe start/status/restart/stop/quit, invalid command rejection, status during startup and stop cancellation; startup cancellation before launch/during health wait/component start, restart after cancel, quit during startup; close hides; explicit quit closes; child starts in owned job; descendants inherit; job disposal stops entire tree; duplicate launch is locked.");
         }
     }
 }

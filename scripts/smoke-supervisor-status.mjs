@@ -44,12 +44,9 @@ try {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal((await response.json()).state, 'unavailable');
-  assert(DASHBOARD_PAGE.includes('id="supervisorHealth"'));
-  assert(!DASHBOARD_PAGE.includes('supervisorDetail'), 'Supervisor row has no subtitle or dangling client reference');
-  const client = DASHBOARD_PAGE.match(/<script>([\s\S]*?)<\/script>/)[1];
-  new Function(client); // Syntax check including the embedded client.
-  const refresh = client.slice(client.indexOf('async function refreshSupervisor'), client.indexOf('async function perform'));
-  assert(!refresh.includes('paused'), 'Supervisor checks must continue while log tailing is paused');
-  assert(client.includes('setInterval(refreshSupervisor, 5000)'));
-  console.log('Supervisor status: live identity, stale/offline/unmanaged/blocked/corrupt states, token privacy, authenticated API and UI wiring passed.');
+  assert(DASHBOARD_PAGE.includes('id="supervisor"'));
+  // The overview the dashboard polls every 5s carries the live supervisor status.
+  const overview = await (await fetch(url.replace('/api/supervisor/status', '/api/overview'), { headers: { Authorization: 'Bearer smoke-token' } })).json();
+  assert.equal(overview.supervisor.state, 'unavailable');
+  console.log('Supervisor status: live identity, stale/offline/unmanaged/blocked/corrupt states, token privacy, authenticated API and overview wiring passed.');
 } finally { await close(); }

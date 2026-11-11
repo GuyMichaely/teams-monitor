@@ -1,320 +1,404 @@
-// Diagnostics layer around the runtime GUI/tunnel server.
-// Logs connection behavior without logging GUI_TOKEN/access_token values.
+// Dashboard + JSON API + the phone's alert WebSocket (/ws/alerts), zero-dependency.
+//
+// Auth: if the env var named by config.gui.authTokenEnv (default GUI_TOKEN) is
+// set, every /api/* request needs "Authorization: Bearer <token>" and the
+// WebSocket needs ?access_token=<token>. Binds 127.0.0.1 by default; the phone
+// reaches it through the existing Cloudflare tunnel.
 
+import { createServer } from "node:http";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, existsSync, openSync, rmSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
-import { DATA_DIR } from "./state.mjs";
-import { startGui as startRuntimeGui } from "./gui-server-runtime.mjs";
-import { authOk, logDiagnostic, redactSecrets, requestMeta, tailLines, tailYamlRecords, tokenMatches } from "./gui-diagnostics.mjs";
-import { DASHBOARD_PAGE } from "./dashboard-page.mjs";
+import { DATA_DIR, ROOT } from "./local-paths.mjs";
+import { loadConfig, saveConfig } from "./context.mjs";
+import { readEvents } from "./state.mjs";
 import { readPoll } from "./poll-status.mjs";
-import { replyPolicy, validateReplyPolicy } from "./reply-policy.mjs";
-import { dashboardHealth } from "./dashboard-health.mjs";
-import { supervisorStatus } from './supervisor-status.mjs';
-import { controlState, recordTransportSuccess, saveFcmRegistration } from "./alert-runtime.mjs";
-import { loadConfig, saveConfig, currentConfig } from "./context.mjs";
-import { agentStore } from './agent/store.mjs';
-import { agentAPI } from './agent/api.mjs';
-import { ownerActive } from './agent/owner.mjs';
-import { assertActionAuthority } from './agent/executor.mjs';
-import { getTeamsPresence, setTeamsPresence } from "./teams-presence.mjs";
-import { activityView, clearActivityThrough, restoreActivity } from "./activity-view.mjs";
-import { createScheduleStore } from './scheduled-actions.mjs';
-import { orchestratorStatus } from './gui-server-core.mjs';
-import { teamsOperation } from './teams-broker.mjs';
+import { hardStop } from "./orchestrator.mjs";
+import { deliveryPolicy, requestPhoneSync, sendAlert } from "./alerts.mjs";
+import { readFcmRegistration, saveFcmRegistration } from "./fcm-registration.mjs";
+import { resolveFcmConfig } from "./fcm-config.mjs";
+import { supervisorStatus } from "./supervisor-status.mjs";
+import { processRunId } from "./process-diagnostics.mjs";
+import { authOk, logDiagnostic, tokenMatches } from "./gui-diagnostics.mjs";
+import { TUNNEL_HOST, TUNNEL_NAME } from "./tunnel-config.mjs";
+import { DASHBOARD_PAGE } from "./dashboard-page.mjs";
 
+const STOP_FILE = join(DATA_DIR, "STOP");
+const HEARTBEAT_FILE = join(DATA_DIR, "heartbeat.json");
+const ORCH_LOG = join(DATA_DIR, "orchestrator.log");
 const TUNNEL_LOG = join(DATA_DIR, "tunnel.log");
 const TUNNEL_OUT_LOG = join(DATA_DIR, "tunnel.out.log");
+const APK_RELEASE_URL = "https://github.com/GuyMichaely/teams-monitor/releases/download/android-latest/teams-monitor.apk";
 
-function sendJson(res, status, obj) {
-  res.writeHead(status, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(obj));
-}
+const httpError = (code, message) => Object.assign(new Error(message), { httpCode: code });
+const sendJson = (res, status, value) => {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(value));
+};
 
-async function readJsonBody(req, cap = 16_384) {
+async function readJsonBody(req, cap = 65_536) {
   let text = "";
   for await (const chunk of req) {
     text += chunk.toString("utf8");
-    if (Buffer.byteLength(text) > cap) {
-      throw Object.assign(new Error("payload too large"), { httpCode: 400 });
-    }
+    if (Buffer.byteLength(text) > cap) throw httpError(400, "payload too large");
   }
   try { return JSON.parse(text || "{}"); }
-  catch { throw Object.assign(new Error("invalid JSON"), { httpCode: 400 }); }
+  catch { throw httpError(400, "invalid JSON"); }
 }
 
-async function diagnostics(limit) {
-  const events = tailYamlRecords(join(DATA_DIR, "gui-diagnostics.yaml"), limit);
-  let alertDelivery = null;
+// ---- monitor process ---------------------------------------------------------
+
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** Liveness from the heartbeat the monitor writes on every poll. */
+export async function orchestratorStatus(pollIntervalMs) {
+  let heartbeat = null;
+  try { heartbeat = JSON.parse(await Bun.file(HEARTBEAT_FILE).text()); } catch {}
+  if (!heartbeat) return { running: false, stale: false, pid: null, lastTickAt: null };
+  const ageMs = Date.now() - Date.parse(heartbeat.at || 0);
+  const fresh = ageMs < Math.max(2 * (pollIntervalMs || 15000), 45_000);
+  const alive = pidAlive(heartbeat.pid);
+  return { running: alive && fresh, stale: alive && !fresh, pid: heartbeat.pid || null, lastTickAt: heartbeat.at || null };
+}
+
+function startOrchestrator() {
+  const out = openSync(ORCH_LOG, "a");
   try {
-    alertDelivery = await controlState(await loadConfig());
-  } catch (e) {
-    alertDelivery = { error: e.message };
+    const child = spawn(process.execPath, [join(ROOT, "src", "cli.mjs"), "run"], {
+      detached: true, windowsHide: true, stdio: ["ignore", out, out], cwd: ROOT,
+    });
+    child.unref();
+    return child.pid;
+  } finally { closeSync(out); }
+}
+
+// ---- tunnel (the existing named Cloudflare tunnel; never created or edited here) ----
+
+function tunnelProcesses() {
+  if (process.platform !== "win32") return [];
+  const command = "$p = Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" | " +
+    `Where-Object { $_.CommandLine -match '(?i)tunnel\\s+run' -and $_.CommandLine -match '(?i)${TUNNEL_NAME}' } | ` +
+    "Select-Object ProcessId; if ($p) { $p | ConvertTo-Json -Compress }";
+  try {
+    const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", windowsHide: true }).trim();
+    if (!out) return [];
+    const parsed = JSON.parse(out);
+    return (Array.isArray(parsed) ? parsed : [parsed]).map(p => Number(p.ProcessId));
+  } catch { return []; }
+}
+
+const tunnelStatus = () => {
+  const pids = tunnelProcesses();
+  return { running: pids.length > 0, pids, name: TUNNEL_NAME, hostname: TUNNEL_HOST };
+};
+
+function resolveCloudflared() {
+  const candidates = [process.env.CLOUDFLARED_EXE, "C:\\Program Files (x86)\\cloudflared\\cloudflared.exe", "C:\\Program Files\\cloudflared\\cloudflared.exe"].filter(Boolean);
+  for (const path of candidates) if (existsSync(path)) return path;
+  try {
+    const found = execFileSync("where.exe", ["cloudflared.exe"], { encoding: "utf8", windowsHide: true }).trim().split(/\r?\n/)[0];
+    if (found) return found;
+  } catch {}
+  throw httpError(500, "cloudflared.exe not found; install it or set CLOUDFLARED_EXE");
+}
+
+function startTunnel() {
+  const current = tunnelStatus();
+  if (current.running) throw httpError(409, `already running (pid ${current.pids.join(", ")})`);
+  const out = openSync(TUNNEL_OUT_LOG, "a"), err = openSync(TUNNEL_LOG, "a");
+  let child;
+  try {
+    child = spawn(resolveCloudflared(), ["tunnel", "run", TUNNEL_NAME], { detached: true, stdio: ["ignore", out, err], cwd: ROOT, windowsHide: true });
+  } finally { closeSync(out); closeSync(err); }
+  child.on("error", () => {});
+  child.unref();
+  return { pid: child.pid };
+}
+
+function stopTunnel() {
+  const killed = [];
+  for (const pid of tunnelProcesses()) {
+    try { execFileSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); killed.push(pid); }
+    catch { /* already exited */ }
   }
+  return { killed: killed.length > 0, pids: killed, reason: killed.length ? null : "not-running" };
+}
+
+// ---- phone WebSocket hub ----------------------------------------------------
+//
+// Hand-rolled RFC6455. Server pings every 30s; a missed pong, peer close or
+// error removes the socket. On connect the phone gets the current delivery policy.
+
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const alertClients = new Set();
+const lifecycle = new WeakMap();
+export const alertClientCount = () => alertClients.size;
+
+function wsFrame(opcode, payload = Buffer.alloc(0)) {
+  const length = payload.length;
+  let header;
+  if (length < 126) header = Buffer.from([0x80 | opcode, length]);
+  else if (length < 65536) { header = Buffer.alloc(4); header[0] = 0x80 | opcode; header[1] = 126; header.writeUInt16BE(length, 2); }
+  else { header = Buffer.alloc(10); header[0] = 0x80 | opcode; header[1] = 127; header.writeBigUInt64BE(BigInt(length), 2); }
+  return Buffer.concat([header, payload]);
+}
+
+function trackClient(socket, { pingIntervalMs = 30_000, pongTimeoutMs = 10_000 } = {}) {
+  let pendingPing = null, timeout = null, policyTimeout = null, dropped = false;
+  const drop = reason => {
+    if (dropped) return;
+    dropped = true;
+    clearInterval(interval); clearTimeout(timeout); clearTimeout(policyTimeout);
+    alertClients.delete(socket);
+    lifecycle.delete(socket);
+    logDiagnostic("ws_connection_removed", { reason, remainingClients: alertClients.size });
+    socket.destroy();
+  };
+  const interval = setInterval(() => {
+    if (pendingPing) return;
+    if (socket.destroyed || !socket.writable || socket.readableEnded) return drop("socket_ended");
+    pendingPing = randomBytes(12);
+    timeout = setTimeout(() => drop("pong_timeout"), pongTimeoutMs);
+    timeout.unref?.();
+    try { socket.write(wsFrame(0x9, pendingPing)); } catch { drop("ping_write_failed"); }
+  }, pingIntervalMs);
+  interval.unref?.();
+  const pong = payload => {
+    if (!pendingPing || !payload.equals(pendingPing)) return;
+    pendingPing = null; clearTimeout(timeout); timeout = null;
+  };
+  const policy = state => {
+    if (dropped) return;
+    clearTimeout(policyTimeout);
+    const actions = [`set_primary_${state.primaryTransport}`, state.websocketWanted ? "start_ws" : "stop_ws"];
+    try { socket.write(wsFrame(0x1, Buffer.from(JSON.stringify({ kind: "control", actions })))); }
+    catch { return drop("policy_write_failed"); }
+    if (!state.websocketWanted) {
+      // Give the phone a second to stop its service, then close a socket it no longer wants.
+      policyTimeout = setTimeout(async () => {
+        try {
+          const current = deliveryPolicy(await loadConfig());
+          if (dropped) return;
+          if (current.websocketWanted) return policy(current);
+          drop("delivery_policy_disabled");
+        } catch (error) { logDiagnostic("ws_policy_check_failed", { error: error.message }); }
+      }, 1000);
+      policyTimeout.unref?.();
+    }
+  };
+  alertClients.add(socket);
+  lifecycle.set(socket, { drop, pong, policy });
+  // Upgraded sockets can stay half-open after the peer's FIN; close is not enough.
+  socket.once("end", () => drop("peer_end"));
+  socket.once("close", () => drop("socket_closed"));
+  socket.once("error", () => drop("socket_error"));
+}
+
+function broadcast(value) {
+  const frame = wsFrame(0x1, Buffer.from(JSON.stringify(value), "utf8"));
+  for (const socket of alertClients) {
+    if (socket.destroyed || !socket.writable || socket.readableEnded) { lifecycle.get(socket)?.drop("socket_ended"); continue; }
+    try { socket.write(frame); } catch { lifecycle.get(socket)?.drop("broadcast_write_failed"); }
+  }
+  return alertClients.size;
+}
+
+/** Consume masked client frames: answer pings, track pongs, honor closes. */
+function wsOnData(socket, buf) {
+  for (;;) {
+    if (buf.length < 2) return buf;
+    const opcode = buf[0] & 0x0f;
+    let length = buf[1] & 0x7f, offset = 2;
+    if (length === 126) { if (buf.length < 4) return buf; length = buf.readUInt16BE(2); offset = 4; }
+    else if (length === 127) { if (buf.length < 10) return buf; length = Number(buf.readBigUInt64BE(2)); offset = 10; }
+    const masked = buf[1] & 0x80;
+    if (!masked || !Number.isSafeInteger(length) || length > 1_048_576 || (opcode >= 8 && (length > 125 || !(buf[0] & 0x80)))) {
+      lifecycle.get(socket)?.drop("invalid_frame");
+      return Buffer.alloc(0);
+    }
+    const maskOffset = offset;
+    offset += 4;
+    if (buf.length < offset + length) return buf;
+    const mask = buf.subarray(maskOffset, maskOffset + 4);
+    const payload = Buffer.from(buf.subarray(offset, offset + length));
+    for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+    if (opcode === 0x8) {
+      try { socket.write(wsFrame(0x8)); } catch {}
+      lifecycle.get(socket)?.drop("peer_close");
+      return Buffer.alloc(0);
+    }
+    if (opcode === 0x9) { try { socket.write(wsFrame(0xA, payload)); } catch {} }
+    else if (opcode === 0xA) lifecycle.get(socket)?.pong(payload);
+    buf = buf.subarray(offset + length);
+  }
+}
+
+function handleUpgrade(req, socket, token, options, head) {
+  const url = new URL(req.url, "http://x");
+  if (url.pathname !== "/ws/alerts") return socket.destroy();
+  // WebSocket clients can't set headers, so the token rides as ?access_token=.
+  if (token && !tokenMatches(url.searchParams.get("access_token") || "", token)) {
+    socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+    return socket.destroy();
+  }
+  const key = req.headers["sec-websocket-key"];
+  if (!key) return socket.destroy();
+  const accept = createHash("sha1").update(key + WS_GUID).digest("base64");
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.setNoDelay(true);
+  trackClient(socket, options);
+  logDiagnostic("ws_connection_added", { clients: alertClients.size });
+  let buf = Buffer.alloc(0);
+  const onData = data => {
+    try { buf = wsOnData(socket, Buffer.concat([buf, data])); }
+    catch { lifecycle.get(socket)?.drop("frame_parse_error"); }
+  };
+  socket.on("data", onData);
+  if (head?.length) onData(head);
+  loadConfig().then(config => lifecycle.get(socket)?.policy(deliveryPolicy(config)))
+    .catch(error => logDiagnostic("ws_policy_check_failed", { error: error.message }));
+}
+
+// ---- API ----------------------------------------------------------------------
+
+/** What the phone needs to know. Field names match the installed Android app. */
+async function phoneControlState(config) {
+  const registration = await readFcmRegistration();
   return {
-    generatedAt: new Date().toISOString(),
-    serverPid: process.pid,
-    alertDelivery,
-    events,
-    tunnelLog: tailLines(TUNNEL_LOG, limit).map(redactSecrets),
-    tunnelOutLog: tailLines(TUNNEL_OUT_LOG, limit).map(redactSecrets),
+    ...deliveryPolicy(config),
+    fcm: { registrationStatus: registration ? "synced" : "unknown", registrationPresent: !!registration },
+    // Tells older app builds to turn off the removed Cloudflare Worker mirror.
+    controlWorker: { enabled: false, url: "" },
   };
 }
 
-export function startGui(config, presence = { get: getTeamsPresence, set: setTeamsPresence }, brokerIO, runtimeOptions) {
-  const result = startRuntimeGui(config, runtimeOptions);
-  const { server } = result;
-  const runtimeHandler = server.listeners("request")[0];
-  server.removeListener("request", runtimeHandler);
+async function overview() {
+  const config = await loadConfig();
+  const [orchestrator, poll, registration, fcm, supervisor] = await Promise.all([
+    orchestratorStatus(config.pollIntervalMs), readPoll(), readFcmRegistration(),
+    resolveFcmConfig(config.alerts?.fcm || {}), supervisorStatus(),
+  ]);
+  return {
+    orchestrator, poll, supervisor, stopRequested: existsSync(STOP_FILE),
+    pollIntervalMs: config.pollIntervalMs || 15000,
+    names: config.alerts?.mentionNames || [],
+    delivery: { ...deliveryPolicy(config), phonesConnected: alertClients.size,
+      fcmConfigured: fcm.serviceAccountValid && !!fcm.projectId, fcmRegisteredAt: registration?.updatedAt || null },
+  };
+}
+
+async function route(req, res, url, { token, config }) {
+  const { method } = req, path = url.pathname;
+  if (method === "GET" && path === "/api/liveness") return sendJson(res, 200, { ok: true, pid: process.pid, runId: processRunId });
+  if (method === "GET" && path === "/api/overview") return sendJson(res, 200, await overview());
+  if (method === "GET" && path === "/api/events") {
+    const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 200, 1), 1000);
+    return sendJson(res, 200, readEvents(limit));
+  }
+  if (method === "GET" && path === "/api/supervisor/status") return sendJson(res, 200, await supervisorStatus());
+
+  if (method === "POST" && path === "/api/start") {
+    const current = await loadConfig();
+    const status = await orchestratorStatus(current.pollIntervalMs);
+    if (status.running || status.stale) return sendJson(res, 409, { ok: false, error: `already running (pid ${status.pid})` });
+    rmSync(STOP_FILE, { force: true }); // a stale stop request must not kill the new run
+    return sendJson(res, 200, { ok: true, pid: startOrchestrator() });
+  }
+  if (method === "POST" && path === "/api/stop") return sendJson(res, 200, { ok: true, ...hardStop() });
+
+  if (method === "POST" && path === "/api/alerts") {
+    // From the monitor process: broadcast to phones on /ws/alerts.
+    const payload = await readJsonBody(req);
+    if (payload?.kind !== "alert" || typeof payload.alertId !== "string") throw httpError(400, "invalid alert");
+    return sendJson(res, 200, { ok: true, delivered: broadcast({ ...payload, at: new Date().toISOString() }) });
+  }
+  if (method === "POST" && path === "/api/test-alert") {
+    const result = await sendAlert({ chat: "TM", author: "Test", text: "Test alert from the dashboard", time: new Date().toISOString() }, await loadConfig());
+    logDiagnostic("test_alert", { delivered: result.delivered, attempts: result.attempts.map(a => ({ transport: a.transport, ok: a.ok, error: a.error })) });
+    return sendJson(res, 200, { ok: true, ...result });
+  }
+
+  if (method === "PUT" && path === "/api/config/alerts") {
+    const body = await readJsonBody(req);
+    if (!["fcm", "websocket"].includes(body.transport)) throw httpError(400, "transport must be fcm or websocket");
+    const current = await loadConfig();
+    current.alerts = { ...current.alerts, transport: body.transport };
+    delete current.alerts.fallbackTransport; // the other transport is always the backup now
+    await saveConfig(current);
+    const policy = deliveryPolicy(current);
+    for (const socket of alertClients) lifecycle.get(socket)?.policy(policy);
+    // A phone without an open socket only hears about the change over FCM.
+    void requestPhoneSync(current);
+    return sendJson(res, 200, { ok: true, ...policy });
+  }
+  if (method === "PUT" && path === "/api/config/poll-interval") {
+    const { pollIntervalMs } = await readJsonBody(req);
+    if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1000 || pollIntervalMs > 300000) throw httpError(400, "pollIntervalMs must be 1000–300000");
+    const current = await loadConfig();
+    current.pollIntervalMs = pollIntervalMs;
+    await saveConfig(current);
+    return sendJson(res, 200, { ok: true, pollIntervalMs });
+  }
+
+  if (method === "POST" && path === "/api/fcm/register") {
+    const body = await readJsonBody(req);
+    const registration = await saveFcmRegistration({ fid: body.fid, token: body.token, observedAt: body.observedAt });
+    return sendJson(res, 200, { ok: true, registered: true, kind: registration.kind, updatedAt: registration.updatedAt });
+  }
+  if (method === "POST" && path === "/api/control/sync") {
+    // Phone safety sync; it may carry the current FID to repair a missed upload.
+    const body = await readJsonBody(req);
+    if (typeof body.fid === "string" && body.fid.trim()) await saveFcmRegistration({ fid: body.fid, observedAt: body.registrationUpdatedAt });
+    return sendJson(res, 200, { ok: true, ...(await phoneControlState(await loadConfig())) });
+  }
+
+  if (method === "GET" && path === "/api/tunnel/status") return sendJson(res, 200, tunnelStatus());
+  if (method === "POST" && path === "/api/tunnel/start") return sendJson(res, 200, { ok: true, ...startTunnel() });
+  if (method === "POST" && path === "/api/tunnel/stop") return sendJson(res, 200, { ok: true, ...stopTunnel() });
+
+  return sendJson(res, 404, { ok: false, error: "not found" });
+}
+
+export function startGui(config, websocketOptions) {
   const g = config?.gui || {};
   const token = process.env[g.authTokenEnv || "GUI_TOKEN"] || null;
-  let schedules, agent;
-  server.once('close', () => { schedules?.close(); agent?.close(); });
+  const port = g.port ?? 8090;
+  const host = g.host || "127.0.0.1";
 
-  logDiagnostic("gui_started", {
-    pid: process.pid,
-    host: g.host || "127.0.0.1",
-    port: g.port || 8090,
-    tokenConfigured: !!token,
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, "http://x");
+      if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(DASHBOARD_PAGE);
+      }
+      // Public download alias for the signed APK release.
+      if (["GET", "HEAD"].includes(req.method) && url.pathname === "/app-debug.apk") {
+        res.writeHead(302, { Location: APK_RELEASE_URL, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+        return res.end();
+      }
+      if (!url.pathname.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
+      if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { ok: false, error: "unauthorized" });
+      await route(req, res, url, { token, config });
+    } catch (error) {
+      if (!res.headersSent) sendJson(res, error.httpCode || 500, { ok: false, error: error.message });
+    }
   });
 
-  // Core WebSocket upgrade handling is already installed. This observer runs
-  // afterward and records whether the same request was accepted or rejected.
-  server.on("upgrade", (req, socket) => {
-    const startedAt = Date.now();
-    const meta = requestMeta(req);
-    let url;
-    try { url = new URL(req.url, "http://x"); } catch { url = new URL("http://x/"); }
-    const tokenSupplied = url.searchParams.has("access_token");
-    let reason = null;
-
-    if (url.pathname !== "/ws/alerts") reason = "wrong-path";
-    else if (token && !tokenMatches(url.searchParams.get("access_token") || "", token)) reason = "unauthorized";
-    else if (!req.headers["sec-websocket-key"]) reason = "missing-websocket-key";
-    else if (socket.destroyed) reason = "socket-destroyed-during-upgrade";
-
-    if (reason) {
-      logDiagnostic("ws_rejected", { ...meta, reason, tokenConfigured: !!token, tokenSupplied });
-      return;
-    }
-
-    logDiagnostic("ws_connected", { ...meta, tokenConfigured: !!token, tokenSupplied });
-    // A GUI can outlive delivery-setting changes; never restore startup policy.
-    loadConfig().then(live => recordTransportSuccess("websocket", live?.alerts?.transport || "websocket")).catch((e) => {
-      logDiagnostic("ws_state_update_failed", { ...meta, error: e.message });
-    });
-    socket.on("error", (e) => logDiagnostic("ws_socket_error", { ...meta, error: e.message }));
-    socket.once("close", (hadError) => {
-      logDiagnostic("ws_disconnected", {
-        ...meta,
-        hadError: !!hadError,
-        durationMs: Date.now() - startedAt,
-      });
-    });
+  const ownedSockets = new Set();
+  server.on("upgrade", (req, socket, head) => {
+    ownedSockets.add(socket);
+    socket.once("close", () => ownedSockets.delete(socket));
+    handleUpgrade(req, socket, token, websocketOptions, head);
   });
-
-  server.on("request", async (req, res) => {
-    const url = new URL(req.url, "http://x");
-
-    if (url.pathname.startsWith('/api/agent/')) {
-      if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { error: 'unauthorized' });
-      try {
-        agent ||= agentStore();
-        res.setHeader('Cache-Control', 'no-store');
-        const body = ['POST', 'PUT'].includes(req.method) ? await readJsonBody(req, 262144) : {};
-        const health = ['/api/agent/status', '/api/agent/invocations'].includes(url.pathname) ? await orchestratorStatus((await loadConfig()).pollIntervalMs) : null;
-        const response = await agentAPI({ url, method: req.method, body, store: agent, running: !!health?.running });
-        if (url.pathname === '/api/agent/status' && req.method === 'GET') {
-          schedules ||= createScheduleStore();
-          const manual = schedules.list().map(job => ({ id: 'schedule:' + job.id, source: 'schedule', state: job.state,
-            due: Date.parse(job.dueAt), created: Date.parse(job.createdAt),
-            value: { kind: job.kind, chat: job.chat, text: job.text, presence: job.presence }, result: job.detail ? { detail: job.detail } : null }));
-          response.actions = [...response.actions, ...manual].sort((a, b) => {
-            const pending = row => ['pending', 'running'].includes(row.state);
-            return Number(pending(b)) - Number(pending(a)) || (pending(a) ? a.due - b.due : b.created - a.created);
-          });
-        }
-        return sendJson(res, 200, response);
-      } catch (error) { return sendJson(res, 400, { ok: false, error: error.code ? error.message : 'Invalid agent request.', code: error.code, locations: error.details?.locations }); }
-    }
-
-    if (url.pathname === '/api/teams/operation') {
-      if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { error: 'unauthorized' });
-      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
-      try { return sendJson(res, 200, await teamsOperation(await readJsonBody(req, 65536), brokerIO)); }
-      catch (error) { return sendJson(res, 409, { error: 'Teams operation not confirmed.', scheduleCode: error.scheduleCode }); }
-    }
-
-    if (url.pathname === '/api/schedules' || /^\/api\/schedules\/[^/]+\/cancel$/.test(url.pathname)) {
-      try {
-        if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { error: 'unauthorized' });
-        schedules ||= createScheduleStore();
-        res.setHeader('Cache-Control', 'no-store');
-        if (url.pathname === '/api/schedules' && req.method === 'GET') {
-          const cfg = await loadConfig();
-          return sendJson(res, 200, { jobs: schedules.list(), orchestrator: await orchestratorStatus(cfg.pollIntervalMs) });
-        }
-        if (url.pathname === '/api/schedules' && req.method === 'POST') {
-          const job = schedules.create(await readJsonBody(req, 65536));
-          logDiagnostic('schedule_created', { scheduleId: job.id, action: job.kind, dueAt: job.dueAt });
-          return sendJson(res, 201, job);
-        }
-        if (url.pathname.endsWith('/cancel') && req.method === 'POST') {
-          const job = schedules.cancel(url.pathname.split('/')[3]);
-          logDiagnostic('schedule_cancelled', { scheduleId: job.id });
-          return sendJson(res, 200, job);
-        }
-        return sendJson(res, 405, { error: 'method not allowed' });
-      } catch (e) { return sendJson(res, e.httpCode || 500, { error: e.httpCode ? e.message : 'Schedule storage unavailable; no changes confirmed.' }); }
-    }
-
-    if (url.pathname === "/api/activity/view") {
-      try {
-        if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { error: "unauthorized" });
-        if (req.method === "GET" && url.pathname === "/api/activity/view") return sendJson(res, 200, activityView());
-        if (req.method === "PUT") {
-          const { through } = await readJsonBody(req);
-          const result = through === null ? restoreActivity() : clearActivityThrough(through);
-          logDiagnostic("activity_filter_changed", result);
-          return sendJson(res, 200, result);
-        }
-        return sendJson(res, 405, { error: "method not allowed" });
-      } catch (e) { return sendJson(res, e.httpCode || 500, { error: e.message }); }
-    }
-
-    if (url.pathname === "/api/teams/presence") {
-      try {
-        if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { error: "unauthorized" });
-        if (req.method === "GET") return sendJson(res, 200, await presence.get(config.port || 9222));
-        if (req.method === "PUT") {
-          const body = await readJsonBody(req);
-          if (body.expiresAt !== undefined && (!Number.isSafeInteger(body.expiresAt) || body.expiresAt > Date.now() + 300000))
-            return sendJson(res, 400, { error: 'Invalid status execution deadline.' });
-          if (!ownerActive(body.owner)) return sendJson(res, 409, { error: 'Orchestrator owner is no longer active.' });
-          if (body.action) { agent ||= agentStore(); assertActionAuthority(body.action, await loadConfig(), agent); }
-          const result = await presence.set(body.status, config.port || 9222, { expiresAt: body.expiresAt ?? Infinity,
-            valid: () => {
-              if (!ownerActive(body.owner)) return false;
-              try { if (body.action) assertActionAuthority(body.action, currentConfig(), agent); return true; }
-              catch { return false; }
-            } });
-          logDiagnostic(result.superseded ? "teams_presence_superseded" : "teams_presence_changed", { requested: result.requested, previous: result.previous, status: result.status, verified: result.verified });
-          return sendJson(res, 200, result);
-        }
-        return sendJson(res, 405, { error: "method not allowed" });
-      } catch (e) {
-        logDiagnostic("teams_presence_failed", { error: e.message });
-        return sendJson(res, e.httpCode || 503, { ok: false, error: e.message });
-      }
-    }
-
-    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-      return res.end(DASHBOARD_PAGE);
-    }
-
-    if (["/api/reply-policy", "/api/poll", "/api/health/status", "/api/supervisor/status"].includes(url.pathname)) {
-      try {
-        if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { error: "unauthorized" });
-        if (url.pathname === '/api/supervisor/status' && req.method === 'GET') {
-          res.setHeader('Cache-Control', 'no-store');
-          return sendJson(res, 200, await supervisorStatus());
-        }
-        if (url.pathname === "/api/poll" && req.method === "GET") return sendJson(res, 200, await readPoll());
-        if (url.pathname === "/api/health/status" && req.method === "GET") return sendJson(res, 200, await dashboardHealth(await loadConfig()));
-        if (url.pathname === "/api/reply-policy") {
-          if (req.method === "GET") return sendJson(res, 200, replyPolicy(await loadConfig()));
-          if (req.method === "PUT") {
-            const policy = validateReplyPolicy(await readJsonBody(req));
-            const cfg = await loadConfig();
-            cfg.replyPolicy = policy;
-            // Legacy readers must never interpret blacklist entries as permission.
-            cfg.whitelist = { ...(cfg.whitelist || {}), autoSend: policy.mode === "whitelist" ? policy.entries : [] };
-            await saveConfig(cfg);
-            return sendJson(res, 200, policy);
-          }
-        }
-        return sendJson(res, 405, { error: "method not allowed" });
-      } catch (e) { return sendJson(res, e.httpCode || 500, { error: e.message }); }
-    }
-
-
-    if (url.pathname === "/api/diagnostics") {
-      if (token && !authOk(req.headers.authorization, token)) {
-        return sendJson(res, 401, { ok: false, error: "unauthorized" });
-      }
-      const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 120, 1), 500);
-      return sendJson(res, 200, await diagnostics(limit));
-    }
-
-    if (url.pathname === "/api/alerts" || url.pathname === "/api/fcm/register" || url.pathname === "/api/control/sync" || url.pathname === "/api/tunnel/start" || url.pathname === "/api/tunnel/stop") {
-      const meta = requestMeta(req);
-      const startedAt = Date.now();
-      res.once("finish", () => {
-        const kind = url.pathname === "/api/alerts"
-          ? "alert_http"
-          : url.pathname === "/api/fcm/register"
-            ? "fcm_register_http"
-            : url.pathname === "/api/control/sync"
-              ? "control_sync_http"
-              : "tunnel_control_http";
-        logDiagnostic(kind, {
-          ...meta,
-          statusCode: res.statusCode,
-          durationMs: Date.now() - startedAt,
-        });
-      });
-    }
-
-    // New FID-aware registration endpoint. Intercept it before the legacy
-    // runtime layer, which still accepts registration tokens during migration.
-    if (req.method === "POST" && url.pathname === "/api/fcm/register") {
-      try {
-        if (token && !authOk(req.headers.authorization, token)) {
-          return sendJson(res, 401, { ok: false, error: "unauthorized" });
-        }
-        const body = await readJsonBody(req);
-        const registration = await saveFcmRegistration({
-          fid: body.fid,
-          token: body.token,
-          source: "phone-direct",
-          observedAt: body.observedAt,
-        });
-        return sendJson(res, 200, {
-          ok: true,
-          registered: true,
-          kind: registration.kind,
-          generation: registration.generation,
-          updatedAt: registration.updatedAt,
-        });
-      } catch (e) {
-        return sendJson(res, e.httpCode || 500, { ok: false, error: e.message });
-      }
-    }
-
-    // Phone control/safety synchronization. The phone may include its current
-    // FID so this route also repairs a missed registration upload.
-    if (req.method === "POST" && url.pathname === "/api/control/sync") {
-      try {
-        if (token && !authOk(req.headers.authorization, token)) {
-          return sendJson(res, 401, { ok: false, error: "unauthorized" });
-        }
-        const body = await readJsonBody(req);
-        if (typeof body.fid === "string" && body.fid.trim()) {
-          await saveFcmRegistration({
-            fid: body.fid,
-            source: "phone-control-sync",
-            observedAt: body.registrationUpdatedAt,
-          });
-        }
-        const liveConfig = await loadConfig();
-        return sendJson(res, 200, { ok: true, ...(await controlState(liveConfig)) });
-      } catch (e) {
-        return sendJson(res, e.httpCode || 500, { ok: false, error: e.message });
-      }
-    }
-
-    return runtimeHandler(req, res);
-  });
-
-  return result;
+  server.listen(port, host, () => console.error(`GUI listening on http://${host}:${server.address().port}` +
+    (token ? "" : ` (OPEN: no ${g.authTokenEnv || "GUI_TOKEN"} set)`)));
+  return { server, close: () => {
+    for (const socket of ownedSockets) { lifecycle.get(socket)?.drop("server_shutdown"); socket.destroy(); }
+    return new Promise(resolve => server.close(resolve));
+  } };
 }

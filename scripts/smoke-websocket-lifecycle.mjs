@@ -2,12 +2,13 @@ import './smoke-env.mjs';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { readFile } from 'node:fs/promises';
-import { startGui, alertClientCount, applyAlertDeliveryPolicy } from '../src/gui-server-core.mjs';
+import { startGui, alertClientCount } from '../src/gui-server.mjs';
 import { loadConfig, saveConfig } from '../src/context.mjs';
-import { controlState } from '../src/alert-runtime.mjs';
 import { DIAGNOSTICS_LOG } from '../src/gui-diagnostics.mjs';
 import { parseYamlLogText } from '../src/yaml-log.mjs';
 
+// Same path the dashboard uses: save, then push the policy to connected phones.
+const setTransport = transport => fetch('http://127.0.0.1:18117/api/config/alerts', { method: 'PUT', body: JSON.stringify({ transport }) }).then(r => { assert.equal(r.status, 200); });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(test, description) {
   const deadline = Date.now() + 3000;
@@ -21,6 +22,7 @@ function frame(opcode, data = Buffer.alloc(0)) {
   return Buffer.concat([Buffer.from([0x80 | opcode, 0x80 | data.length]), mask,
     Buffer.from(data.map((byte, index) => byte ^ mask[index % 4]))]);
 }
+{ const initial = await loadConfig(); initial.alerts.transport = 'websocket'; await saveConfig(initial); }
 const server = startGui({ gui: { host: '127.0.0.1', port: 18117, authTokenEnv: 'WS_LIFECYCLE_TEST_TOKEN' } },
   { pingIntervalMs: 100, pongTimeoutMs: 150 });
 const clients = [];
@@ -89,7 +91,6 @@ try {
   await until(() => alertClientCount() === 0, 'abrupt disconnect removed');
   const config = await loadConfig();
   config.alerts.transport = 'fcm';
-  config.alerts.fallbackTransport = null;
   await saveConfig(config);
   await rawClient('healthy');
   await until(() => alertClientCount() === 0, 'late connection gets current FCM-only policy and closes even with healthy pongs');
@@ -97,13 +98,9 @@ try {
   config.alerts.transport = 'websocket';
   await saveConfig(config);
   await rawClient('healthy');
-  config.alerts.transport = 'fcm';
-  await saveConfig(config);
-  applyAlertDeliveryPolicy(await controlState(config));
+  await setTransport('fcm');
   await delay(100);
-  config.alerts.transport = 'websocket';
-  await saveConfig(config);
-  applyAlertDeliveryPolicy(await controlState(config));
+  await setTransport('websocket');
   await delay(1200);
   assert.equal(alertClientCount(), 1, 'newer WebSocket policy cancels pending shutdown');
   await server.close();

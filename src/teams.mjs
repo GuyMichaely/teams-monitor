@@ -120,7 +120,7 @@ export async function ensureTeams(port = DEFAULT_PORT) {
 /**
  * Find the main Teams app window (has the chat rail or an open chat), connect to
  * it, and return the session. Restarts Teams with the debug port if it isn't
- * reachable. readOpenChat/sendMessage still need a chat to be open — readChat()
+ * reachable. readOpenChat still needs a chat to be open — readChat()
  * opens one itself.
  */
 export async function getChatSession(port = DEFAULT_PORT) {
@@ -289,65 +289,4 @@ export async function readMessages(limit = 15, port = DEFAULT_PORT) {
   } finally {
     session.close();
   }
-}
-
-/**
- * Send a message into the currently-open chat.
- * Returns "sent" on success, or a reason string ("no-compose-box", "send-disabled", ...).
- */
-export async function sendMessage(text, port = DEFAULT_PORT) {
-  const session = await getChatSession(port);
-  try {
-    return await evalOnPage(
-      session,
-      `(async () => {
-        const box = document.querySelector('[data-tid="ckeditor"]');
-        if (!box) return "no-compose-box";
-        box.focus();
-        document.execCommand('insertText', false, ${JSON.stringify(text)});
-        await new Promise((r) => setTimeout(r, 150));
-        const btn = document.querySelector('[data-tid="sendMessageCommands-send"]');
-        if (!btn) return "no-send-button";
-        if (btn.getAttribute('aria-disabled') === 'true' || btn.disabled) return "send-disabled";
-        btn.click();
-        return "sent";
-      })()`
-    );
-  } finally {
-    session.close();
-  }
-}
-
-/**
- * Poll the open chat and invoke onMessage(msg) for each newly-arrived message.
- * De-dups against the previous poll (we read the tail each tick, so overlap
- * between polls is expected). Returns a stop() function.
- */
-export function watchMessages(onMessage, { intervalMs = 3000, port = DEFAULT_PORT } = {}) {
-  const key = (m) => `${m.time}|${m.author}|${m.text}`;
-  let prev = null; // keys from the last poll; null until the first (seeding) poll
-  let stopped = false;
-  let timer = null;
-
-  const tick = async () => {
-    if (stopped) return;
-    try {
-      const msgs = await readMessages(30, port);
-      if (prev) {
-        for (const m of msgs) {
-          if (!prev.has(key(m))) onMessage(m);
-        }
-      }
-      prev = new Set(msgs.map(key)); // first poll just seeds, so we only fire on new messages
-    } catch {
-      // Transient (chat switched, Teams busy); keep polling.
-    }
-    if (!stopped) timer = setTimeout(tick, intervalMs);
-  };
-
-  timer = setTimeout(tick, 0);
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-  };
 }

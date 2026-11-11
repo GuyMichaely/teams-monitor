@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { DATA_DIR } from "./state.mjs";
+import { DATA_DIR } from "./local-paths.mjs";
 import { appendYamlLog, readYamlLogTail } from './yaml-log.mjs';
 
 export const DIAGNOSTICS_LOG = join(DATA_DIR, "gui-diagnostics.yaml");

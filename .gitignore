@@ -3,15 +3,15 @@
 !.env.example
 data/
 node_modules/
-# Retired preview output, never loaded by the application.
-.agentic-dev/
 config/config.json
 config/config.yaml
 config/config.yaml.*.tmp
+config/fcm-service-account.json
+android-app/app/google-services.json
+# Leftover private files from the archived agentic system.
+.agentic-dev/
 config/config.yaml.automation.bak
 config/*.json.migrated.bak
-config/fcm-service-account.json
 context/user-profile.md
 automation/policy.ts
 automation/policy.ts.*.ts
-android-app/app/google-services.json

@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TM</title>
+<style>
+  :root {
+    --bg: #15181d; --panel: #1d2128; --line: #2c323c; --text: #e6e8eb; --muted: #8b93a1;
+    --good: #4cc38a; --bad: #f2555a; --warn: #e5b454; --accent: #5aa9e6; --chip: #262c35;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+  .value { font-size: 15px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--muted); vertical-align: 1px; }
+  .dot.good { background: var(--good); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
+  button, select, input { font: inherit; color: var(--text); background: #262c35; border: 1px solid #3a424e; border-radius: 6px; padding: 5px 10px; }
+  button { cursor: pointer; } button:hover { background: #2f3641; } button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: #1f4f73; border-color: #2c6a98; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .tabs button.active { background: #1f4f73; border-color: #2c6a98; }
+  input[type=search] { flex: 1; min-width: 160px; }
+  .events { list-style: none; margin: 0; padding: 0; }
+  .event { border-top: 1px solid var(--line); padding: 9px 2px; display: grid; grid-template-columns: 92px 1fr; gap: 10px; }
+  .event:first-child { border-top: 0; }
+  .time { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 2px; }
+  .who { font-weight: 600; } .chat { color: var(--muted); }
+  .text { white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
+  .chip { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--chip); color: var(--muted); margin-left: 6px; vertical-align: 1px; }
+  .chip.reason { background: #3b2f12; color: var(--warn); }
+  .result { font-size: 12px; margin-top: 4px; }
+  .ok { color: var(--good); } .fail { color: var(--bad); } .muted { color: var(--muted); }
+  .event.error .text { color: var(--bad); }
+  .event.system .text { color: var(--muted); }
+  .empty { color: var(--muted); padding: 18px 0; text-align: center; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  #notice { min-height: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>TM</h1>
+    <div id="notice" class="hint" role="status"></div>
+  </header>
+
+  <section class="grid">
+    <div class="panel">
+      <div class="label">Monitor</div>
+      <div class="value" id="monitorState"><span class="dot"></span>Loading…</div>
+      <div class="hint" id="pollState"></div>
+      <div class="row">
+        <button id="start">Start</button>
+        <button id="stop">Stop</button>
+        <label class="hint">Poll every <input id="interval" type="number" min="1" max="300" style="width:64px"> s</label>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="label">Phone delivery</div>
+      <div class="value" id="deliveryState">Loading…</div>
+      <div class="hint" id="deliveryDetail"></div>
+      <div class="row">
+        <label class="hint">Preferred
+          <select id="transport"><option value="fcm">FCM</option><option value="websocket">WebSocket</option></select>
+        </label>
+        <button id="testAlert">Send test alert</button>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="label">Alerts on</div>
+      <div class="value">DMs, @mentions of me, “guy” in a message</div>
+      <div class="hint" id="names"></div>
+      <div class="hint" id="supervisor"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="margin-top:0">
+      <div class="tabs row" style="margin-top:0">
+        <button data-filter="all" class="active">All</button>
+        <button data-filter="alerts">Alerts</button>
+        <button data-filter="errors">Errors</button>
+      </div>
+      <input id="search" type="search" placeholder="Search chat, author or text">
+    </div>
+    <ul class="events" id="events"><li class="empty">Loading…</li></ul>
+  </section>
+</main>
+
+<dialog id="login">
+  <form method="dialog" id="loginForm">
+    <p>Enter the dashboard token (GUI_TOKEN).</p>
+    <input id="tokenInput" type="password" autocomplete="current-password" style="width:100%">
+    <div class="row"><button class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let token = "";
+try { token = localStorage.guiToken || ""; } catch {}
+let filter = "all", events = [], overviewData = null;
+
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ago = iso => {
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms)) return "never";
+  if (ms < 60000) return Math.max(0, Math.round(ms / 1000)) + "s ago";
+  if (ms < 3600000) return Math.round(ms / 60000) + "m ago";
+  return Math.round(ms / 3600000) + "h ago";
+};
+const when = iso => {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return "";
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return date.toDateString() === new Date().toDateString() ? time : date.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
+};
+const notice = text => { $("notice").textContent = text; };
+
+async function api(path, method = "GET", body) {
+  const response = await fetch(path, { method, cache: "no-store", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  if (response.status === 401) { if (!$("login").open) $("login").showModal(); throw new Error("Token required"); }
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(value.error || "HTTP " + response.status);
+  return value;
+}
+
+function renderOverview(o) {
+  overviewData = o;
+  const m = o.orchestrator;
+  const state = m.running ? ["good", "Running (PID " + m.pid + ")"] : m.stale ? ["warn", "Not responding (PID " + m.pid + ")"] : ["bad", o.stopRequested ? "Stopped" : "Not running"];
+  $("monitorState").innerHTML = '<span class="dot ' + state[0] + '"></span>' + escapeHtml(state[1]);
+  const p = o.poll;
+  $("pollState").textContent = p ? "Last poll " + ago(p.updatedAt) + " · " + (p.unreadChats ?? "?") + " unread chats" +
+    (p.status === "error" ? " · failed: " + (p.error || "unknown") : p.errors ? " · " + p.errors + " errors" : "") : "No poll yet";
+  $("start").disabled = m.running || m.stale; $("stop").disabled = !m.running && !m.stale;
+  if (document.activeElement !== $("interval")) $("interval").value = Math.round(o.pollIntervalMs / 1000);
+  const d = o.delivery, name = t => t === "fcm" ? "FCM" : "WebSocket";
+  $("deliveryState").textContent = name(d.primaryTransport) + ", then " + name(d.fallbackTransport);
+  $("deliveryDetail").textContent = "FCM " + (d.fcmConfigured ? (d.fcmRegisteredAt ? "ready" : "configured, phone not registered") : "not configured") +
+    " · " + d.phonesConnected + " phone" + (d.phonesConnected === 1 ? "" : "s") + " on WebSocket";
+  if (document.activeElement !== $("transport")) $("transport").value = d.primaryTransport;
+  $("names").textContent = "My names: " + (o.names.length ? o.names.join(", ") : "none set (config alerts.mentionNames)");
+  $("supervisor").textContent = "GUI supervisor: " + (o.supervisor?.label || "unknown");
+}
+
+function eventHtml(e) {
+  if (e.kind === "message") {
+    const reasons = (e.reasons || []).map(r => '<span class="chip reason">' + escapeHtml({ dm: "DM", mention: "@mention", name: "name" }[r] || r) + "</span>").join("");
+    let result = '<div class="result muted">Ignored</div>';
+    if (e.alert) {
+      const attempts = (e.alert.attempts || []).map(a => (a.ok ? "✓ " : "✗ ") + a.transport + (a.ok ? "" : ": " + a.error)).join(" · ");
+      result = '<div class="result ' + (e.alert.delivered ? "ok" : "fail") + '">' + (e.alert.delivered ? "Alerted · " : "Alert failed · ") + escapeHtml(attempts) + "</div>";
+    }
+    return '<li class="event"><div class="time">' + escapeHtml(when(e.time || e.at)) + '</div><div><span class="who">' + escapeHtml(e.author) +
+      '</span> <span class="chat">in ' + escapeHtml(e.chat) + "</span>" + '<span class="chip">' + escapeHtml(e.chatKind || "") + "</span>" + reasons +
+      '<div class="text">' + escapeHtml(e.text) + "</div>" + result + "</div></li>";
+  }
+  const system = { started: "Monitor started", stopped: "Monitor stopped", recovered: e.message }[e.kind];
+  const text = e.kind === "error" ? (e.chat ? e.chat + ": " : "") + e.error : system || e.kind;
+  return '<li class="event ' + (e.kind === "error" ? "error" : "system") + '"><div class="time">' + escapeHtml(when(e.at)) + '</div><div class="text">' + escapeHtml(text) + "</div></li>";
+}
+
+function renderEvents() {
+  const query = $("search").value.trim().toLowerCase();
+  const shown = events.filter(e => (filter === "all" || (filter === "alerts" ? !!e.alert : e.kind === "error" || (e.alert && !e.alert.delivered))) &&
+    (!query || [e.chat, e.author, e.text, e.error].some(v => String(v || "").toLowerCase().includes(query))));
+  $("events").innerHTML = shown.length ? shown.map(eventHtml).join("") : '<li class="empty">Nothing to show.</li>';
+}
+
+let refreshing = false;
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const [o, e] = await Promise.all([api("/api/overview"), api("/api/events?limit=300")]);
+    renderOverview(o);
+    const changed = JSON.stringify(e) !== JSON.stringify(events);
+    events = e;
+    if (changed) renderEvents();
+    if ($("notice").dataset.sticky !== "1") notice("");
+  } catch (error) { notice("Could not refresh: " + error.message); }
+  finally { refreshing = false; }
+}
+
+async function act(button, work) {
+  button.disabled = true;
+  $("notice").dataset.sticky = "1";
+  try { notice(await work()); } catch (error) { notice(error.message); }
+  finally { button.disabled = false; setTimeout(() => { $("notice").dataset.sticky = ""; }, 8000); refresh(); }
+}
+
+$("start").onclick = () => act($("start"), async () => (await api("/api/start", "POST"), "Monitor starting…"));
+$("stop").onclick = () => act($("stop"), async () => { const r = await api("/api/stop", "POST"); return r.killed ? "Monitor stopped." : "Stop requested (" + r.reason + ")."; });
+$("testAlert").onclick = () => act($("testAlert"), async () => {
+  const r = await api("/api/test-alert", "POST");
+  return r.delivered ? "Test alert sent via " + r.delivered + "." : "Test alert failed: " + r.attempts.map(a => a.transport + ": " + a.error).join("; ");
+});
+$("transport").onchange = () => act($("transport"), async () => (await api("/api/config/alerts", "PUT", { transport: $("transport").value }), "Preferred transport saved."));
+$("interval").onchange = () => act($("interval"), async () => {
+  await api("/api/config/poll-interval", "PUT", { pollIntervalMs: Math.round(Number($("interval").value) * 1000) });
+  return "Poll interval saved; applies from the next poll.";
+});
+document.querySelectorAll("[data-filter]").forEach(button => button.onclick = () => {
+  filter = button.dataset.filter;
+  document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b === button));
+  renderEvents();
+});
+$("search").oninput = renderEvents;
+$("loginForm").onsubmit = () => { token = $("tokenInput").value.trim(); try { localStorage.guiToken = token; } catch {} refresh(); };
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

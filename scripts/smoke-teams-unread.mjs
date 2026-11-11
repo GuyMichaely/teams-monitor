@@ -2,13 +2,13 @@ import './smoke-env.mjs';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { markReadOnSession, unreadChatsOnSession, readReceipt } from '../src/teams-read-state.mjs';
-import { teamsOperation } from '../src/teams-broker.mjs';
 
 function fixture({ unread = true, retained = false, hidden = false, update = true, ambiguous = false, wrongMenu = false, beforeEval = () => {} } = {}) {
   const messages = [{ id: '1', author: 'Alex', time: '2026-10-04T00:00:00Z', text: 'hello', mentions: [], reactions: [] }];
   const state = { unread, retained, hidden, filtered: true, menu: wrongMenu ? 'other' : null, clicks: 0, composer: 'unsent draft', header: 'Alex', top: 100, messages, filters: [] };
   const row = { id: 'row-1', innerText: 'Alex', querySelector: selector => selector === 'time' ? {} : null,
-    getAttribute: attr => attr === 'aria-labelledby' ? `${state.unread ? 'chat_list_unread_text ' : ''}chat-title` : null,
+    getAttribute: attr => attr === 'aria-labelledby' ? `${state.unread ? 'chat_list_unread_text ' : ''}chat-title`
+      : attr === 'data-fui-tree-item-value' ? 'x|y~z~RecentChats/w|19:a_b@unq.gbl.spaces' : null,
     dispatchEvent: event => { assert.equal(event.type, 'contextmenu'); state.menu = 'row-1'; } };
   const command = { getAttribute: () => null, click() { state.clicks++; if (update) state.unread = false; state.menu = null; } };
   const menu = { getAttribute: () => state.menu,
@@ -45,6 +45,7 @@ function fixture({ unread = true, retained = false, hidden = false, update = tru
   } };
   return { state, session, receipt: readReceipt(messages) };
 }
+const ALEX = { name: 'Alex', threadId: '19:a_b@unq.gbl.spaces' };
 
 {
   const f = fixture({ unread: false, retained: true });
@@ -54,13 +55,13 @@ function fixture({ unread = true, retained = false, hidden = false, update = tru
 }
 {
   const f = fixture({ hidden: true });
-  assert.deepEqual(await unreadChatsOnSession(f.session), ['Alex'], 'Refresh even an empty cached list to find missing unread rows');
+  assert.deepEqual(await unreadChatsOnSession(f.session), [ALEX], 'Refresh even an empty cached list to find missing unread rows');
   assert.deepEqual(f.state.filters, [false, true]);
   assert.equal(f.state.clicks, 0);
 }
 {
   const f = fixture();
-  assert.deepEqual(await unreadChatsOnSession(f.session), ['Alex']);
+  assert.deepEqual(await unreadChatsOnSession(f.session), [ALEX]);
   let guard = 0;
   assert.deepEqual(await markReadOnSession(f.session, 'Alex', f.receipt, async () => { guard++; }), { verified: true, state: 'read', attempted: true });
   assert.equal(guard, 1); assert.equal(f.state.clicks, 1);
@@ -93,11 +94,5 @@ for (const change of [state => { state.header = 'Someone else'; }, state => { st
   const f = fixture();
   await assert.rejects(markReadOnSession(f.session, 'Alex', f.receipt, async () => { throw Error('stopped'); }), /stopped/);
   assert.equal(f.state.clicks, 0); assert.equal(f.state.menu, null);
-  const io = { config: async () => ({ port: 19222 }), markRead: async (chat, receipt, port, guard) => {
-    assert.equal(chat, 'Alex'); assert.equal(port, 19222); await guard(); return markReadOnSession(f.session, chat, receipt);
-  } };
-  assert.equal((await teamsOperation({ operation: 'mark_read', chat: 'Alex', receipt: f.receipt }, io)).verified, true);
-  await assert.rejects(teamsOperation({ operation: 'mark_read', chat: 'Alex', receipt: { count: 16, hash: f.receipt.hash } }, io));
-  await assert.rejects(teamsOperation({ operation: 'mark_read', chat: 'Alex', receipt: f.receipt, owner: { pid: 1, runId: 'stale' } }, io), error => error.scheduleCode === 'stopped');
 }
-console.log('Teams unread checks passed: actual unread markers, retained-row refresh, exact-menu acknowledgement, verification, snapshot races, draft preservation and broker validation.');
+console.log('Teams unread checks passed: actual unread markers, retained-row refresh, exact-menu acknowledgement, verification, snapshot races, draft preservation and Teams chat IDs.');

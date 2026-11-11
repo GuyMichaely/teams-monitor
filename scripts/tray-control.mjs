@@ -19,7 +19,6 @@ export async function trayControl(action, { config, request = fetch, ownerPid } 
     return response.json();
   };
   if (action === 'describe') return { url, port, controlPort: port + 1 };
-  if (action === 'awake-policy') return { enabled: config.desktop?.keepAwake !== false };
   if (action === 'prepare') {
     // The other checkout has separate PID/control files but uses the same GUI port.
     let guiResponse;
