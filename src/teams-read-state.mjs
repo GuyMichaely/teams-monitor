@@ -20,7 +20,7 @@ export function unreadRailFromDocument(doc) {
     });
 }
 
-/** Unread chats as [{ name, threadId }], unique by name. */
+/** Unread chats as [{ name, threadId }], unique by chat ID (by name when Teams omits it). */
 export async function unreadChatsOnSession(session) {
   // Teams can cache the filtered rail in either direction: a read row remains,
   // or an unread row appears only after reapplying the filter. Refresh every
@@ -33,16 +33,21 @@ export async function unreadChatsOnSession(session) {
   await settle(500);
   const rows = await evalOnPage(session, `(${unreadRailFromDocument})(document)`);
   const chats = new Map();
-  for (const row of rows) if (row.unread && row.name && !chats.has(row.name)) chats.set(row.name, { name: row.name, threadId: row.threadId });
+  // Keyed by chat ID: several chats can share a name (e.g. "Teams meeting").
+  for (const row of rows) {
+    const key = row.threadId || row.name;
+    if (row.unread && row.name && !chats.has(key)) chats.set(key, { name: row.name, threadId: row.threadId });
+  }
   return [...chats.values()];
 }
 
 // Runs inside Teams. Menus are bound to their exact rail row through ARIA.
 // Never click the inverse "Mark as unread" command or a different chat's menu.
-export function readStateInDocument(doc, name, operation, expected, reader) {
+export function readStateInDocument(doc, name, operation, expected, reader, threadId = null) {
   const normalize = value => (value || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const rows = [...doc.querySelectorAll('[role="treeitem"]')].filter(row =>
-    !row.querySelector('[role="treeitem"]') && row.querySelector('time') && normalize(row.innerText.split('\n')[0]) === normalize(name));
+  const rowId = row => (row.getAttribute('data-fui-tree-item-value') || row.querySelector('[data-fui-tree-item-value]')?.getAttribute('data-fui-tree-item-value') || '').split('/').pop().split('|').pop();
+  const rows = [...doc.querySelectorAll('[role="treeitem"]')].filter(row => !row.querySelector('[role="treeitem"]') && row.querySelector('time') &&
+    (threadId ? rowId(row) === threadId : normalize(row.innerText.split('\n')[0]) === normalize(name)));
   if (rows.length !== 1) return { state: 'unconfirmed', reason: rows.length ? 'ambiguous-chat' : 'missing-row' };
   const row = rows[0];
   const menus = [...doc.querySelectorAll('[role="menu"]')];
@@ -74,14 +79,14 @@ export function readStateInDocument(doc, name, operation, expected, reader) {
   return { state: 'unread' };
 }
 
-export async function markReadOnSession(session, name, receipt, guard = async () => {}) {
+export async function markReadOnSession(session, name, receipt, guard = async () => {}, threadId = null) {
   let attempted = false;
   const result = (state, reason) => ({ verified: state === 'read', state, attempted, ...(reason ? { reason } : {}) });
   if (!Number.isInteger(receipt?.count) || receipt.count < 1 || receipt.count > 15 || !/^[a-f0-9]{64}$/.test(receipt.hash || '')) return result('unconfirmed', 'invalid-capture');
   const captured = await readOpenChat(session, receipt.count);
   if (readReceipt(captured).hash !== receipt.hash) return result('changed', 'capture-changed');
   const expected = { count: receipt.count, json: JSON.stringify(captured) };
-  const run = operation => evalOnPage(session, `(${readStateInDocument})(document, ${JSON.stringify(name)}, ${JSON.stringify(operation)}, ${JSON.stringify(expected)}, ${readOpenChatFromDocument})`);
+  const run = operation => evalOnPage(session, `(${readStateInDocument})(document, ${JSON.stringify(name)}, ${JSON.stringify(operation)}, ${JSON.stringify(expected)}, ${readOpenChatFromDocument}, ${JSON.stringify(threadId)})`);
   let restore = null;
   try {
     let state = await run('open');

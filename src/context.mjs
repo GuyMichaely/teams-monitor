@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseConfigYaml, configYaml } from './config-format.mjs';
 import { CONFIG_FILE, ROOT } from "./local-paths.mjs";
+import { validatePolicies } from './policies.mjs';
 
 const CONFIG_EXAMPLE_FILE = join(ROOT, "config", "config.example.yaml");
 
@@ -15,6 +16,7 @@ function validate(config) {
   const names = config.alerts?.mentionNames;
   if (names !== undefined && (!Array.isArray(names) || !names.every(name => typeof name === 'string')))
     throw new Error('alerts.mentionNames must be a list of names');
+  if (config.alerts?.policies !== undefined) validatePolicies(config.alerts.policies);
 }
 
 export async function loadConfig() {

@@ -1,7 +1,4 @@
-// The whole alert policy. Hardcoded on purpose: alert on DMs, real @mentions of
-// me, and messages containing my name. Everything else is logged and ignored.
-
-const NAME_PATTERN = /\bguy\b/i;
+// Facts about chats and authors that alert policies (policies.mjs) build on.
 
 export const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/^@\s*/, '');
 
@@ -17,23 +14,10 @@ export function chatKind(threadId) {
   return 'unknown';
 }
 
+// My own messages never alert, whatever the policies say. Teams doesn't mark a chat
+// unread for them, but when someone else's message does, the monitor reads the
+// chat's recent tail, and that can include what I wrote since the last poll.
 export function isSelf(author, me = []) {
   const name = normalize(author);
   return !name || name === 'you' || me.some(value => normalize(value) === name);
-}
-
-/**
- * Why a message should alert, as a list of 'dm' | 'mention' | 'name'.
- * Empty means ignore. My own messages never alert, except in the self-chat,
- * which is the manual test harness.
- */
-export function alertReasons({ chat, kind, message, me = [] }) {
-  if (kind !== 'self' && isSelf(message?.author, me)) return [];
-  const reasons = [];
-  // Without a readable thread ID, fall back to the old "chat is named after the author" guess.
-  if (kind === 'dm' || (kind === 'unknown' && normalize(chat) && normalize(chat) === normalize(message?.author))) reasons.push('dm');
-  const mentions = Array.isArray(message?.mentions) ? message.mentions.map(normalize) : [];
-  if (me.some(name => mentions.includes(normalize(name)))) reasons.push('mention');
-  if (NAME_PATTERN.test(String(message?.text ?? ''))) reasons.push('name');
-  return reasons;
 }

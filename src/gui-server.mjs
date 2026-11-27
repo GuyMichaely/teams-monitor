@@ -23,6 +23,9 @@ import { processRunId } from "./process-diagnostics.mjs";
 import { authOk, logDiagnostic, tokenMatches } from "./gui-diagnostics.mjs";
 import { TUNNEL_HOST, TUNNEL_NAME } from "./tunnel-config.mjs";
 import { DASHBOARD_PAGE } from "./dashboard-page.mjs";
+import { MAX_DELAY_SECONDS, matchPolicies, policiesOf, validatePolicies } from "./policies.mjs";
+import { chatKind } from "./rules.mjs";
+import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from "./chat-list.mjs";
 
 const STOP_FILE = join(DATA_DIR, "STOP");
 const HEARTBEAT_FILE = join(DATA_DIR, "heartbeat.json");
@@ -278,14 +281,15 @@ async function phoneControlState(config) {
 
 async function overview() {
   const config = await loadConfig();
-  const [orchestrator, poll, registration, fcm, supervisor] = await Promise.all([
+  const [orchestrator, poll, registration, fcm] = await Promise.all([
     orchestratorStatus(config.pollIntervalMs), readPoll(), readFcmRegistration(),
-    resolveFcmConfig(config.alerts?.fcm || {}), supervisorStatus(),
+    resolveFcmConfig(config.alerts?.fcm || {}),
   ]);
   return {
-    orchestrator, poll, supervisor, stopRequested: existsSync(STOP_FILE),
+    orchestrator, poll, stopRequested: existsSync(STOP_FILE),
+    // Polling waits while the monitor loads the chat list.
+    chatListLoading: orchestrator.running && chatListRequested(),
     pollIntervalMs: config.pollIntervalMs || 15000,
-    names: config.alerts?.mentionNames || [],
     delivery: { ...deliveryPolicy(config), phonesConnected: alertClients.size,
       fcmConfigured: fcm.serviceAccountValid && !!fcm.projectId, fcmRegisteredAt: registration?.updatedAt || null },
   };
@@ -342,6 +346,42 @@ async function route(req, res, url, { token, config }) {
     current.pollIntervalMs = pollIntervalMs;
     await saveConfig(current);
     return sendJson(res, 200, { ok: true, pollIntervalMs });
+  }
+
+  if (method === "GET" && path === "/api/policies") {
+    const current = await loadConfig();
+    return sendJson(res, 200, { policies: policiesOf(current), usingDefaults: current.alerts?.policies === undefined, maxDelaySeconds: MAX_DELAY_SECONDS });
+  }
+  if (method === "PUT" && path === "/api/policies") {
+    const { policies } = await readJsonBody(req, 262_144);
+    try { validatePolicies(policies); } catch (error) { throw httpError(400, error.message); }
+    const current = await loadConfig();
+    current.alerts = { ...current.alerts, policies };
+    await saveConfig(current);
+    return sendJson(res, 200, { ok: true, policies });
+  }
+  if (method === "POST" && path === "/api/policies/try") {
+    // Evaluate a sample message against a (possibly unsaved) list of policies.
+    const { policies, sample = {} } = await readJsonBody(req, 262_144);
+    try { validatePolicies(policies); } catch (error) { throw httpError(400, error.message); }
+    const threadId = typeof sample.chatId === "string" && sample.chatId ? sample.chatId : null;
+    const facts = { chat: String(sample.chatName || ""), threadId, kind: chatKind(threadId), text: String(sample.text || ""), mentionsMe: sample.mentionsMe === true };
+    return sendJson(res, 200, { ok: true, ...matchPolicies(policies, facts) });
+  }
+  if (method === "GET" && path === "/api/chats") {
+    return sendJson(res, 200, { ...(readChatList() || { loadedAt: null, chats: [] }), requested: chatListRequested() });
+  }
+  if (method === "POST" && path === "/api/chats/refresh") {
+    const status = await orchestratorStatus((await loadConfig()).pollIntervalMs);
+    if (!status.running) throw httpError(409, "Start the monitor first: it loads the chat list from Teams.");
+    requestChatList();
+    return sendJson(res, 200, { ok: true });
+  }
+  if (method === "POST" && path === "/api/chats/cancel") {
+    // The monitor stops loading once the request is gone and keeps the old list.
+    const wasLoading = chatListRequested();
+    clearChatListRequest();
+    return sendJson(res, 200, { ok: true, cancelled: wasLoading });
   }
 
   if (method === "POST" && path === "/api/fcm/register") {

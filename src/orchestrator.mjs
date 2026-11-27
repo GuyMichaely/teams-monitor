@@ -1,6 +1,8 @@
 // The monitor loop: find unread Teams chats, read them, alert on new messages
-// that match the rules, mark the chats read, log everything for the dashboard.
-// One process, one step at a time, no queues.
+// that match an alert policy (now or after its delay), mark the chats read, log
+// everything for the dashboard. One process, one step at a time.
+
+const CANCELLED = 'Monitor stopped before the alert was due';
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +11,10 @@ import { DATA_DIR } from './local-paths.mjs';
 import { loadConfig } from './context.mjs';
 import { loadState, saveState, markSeen, logEvent } from './state.mjs';
 import { createPoll } from './poll-status.mjs';
-import { alertReasons, chatKind } from './rules.mjs';
+import { isSelf } from './rules.mjs';
+import { matchPolicies, messageFacts, policiesOf } from './policies.mjs';
+import { cancelOrphanedAlerts, cancelPendingAlerts, scheduleAlert } from './delayed-alerts.mjs';
+import { chatListRequested, clearChatListRequest, readChatList, rememberChats, requestChatList, saveChatList } from './chat-list.mjs';
 import { sendAlert } from './alerts.mjs';
 
 const STOP_FILE = join(DATA_DIR, 'STOP'), HEARTBEAT_FILE = join(DATA_DIR, 'heartbeat.json');
@@ -32,6 +37,7 @@ export function hardStop({ maxHeartbeatAgeMs = 120000 } = {}) {
   try {
     process.kill(pid, 'SIGKILL');
     rmSync(HEARTBEAT_FILE, { force: true }); rmSync(STOP_FILE, { force: true });
+    cancelOrphanedAlerts(CANCELLED);
     return { killed: true, pid };
   } catch (error) {
     if (error.code === 'ESRCH') return { killed: false, pid, reason: 'process not found' };
@@ -41,12 +47,13 @@ export function hardStop({ maxHeartbeatAgeMs = 120000 } = {}) {
 
 /** Real Teams access over CDP. Loaded lazily so tests can inject fakes. */
 export async function teamsIO() {
-  const { getUnreadChats, readChat, markChatRead } = await import('./monitor.mjs');
+  const { getUnreadChats, readChat, markChatRead, getFullChatList } = await import('./monitor.mjs');
   const { readReceipt } = await import('./teams-read-state.mjs');
   return {
     unread: () => getUnreadChats(),
-    read: chat => readChat(chat, 15),
-    markRead: (chat, messages) => markChatRead(chat, readReceipt(messages)),
+    read: (chat, threadId) => readChat(chat, 15, undefined, threadId),
+    markRead: (chat, messages, threadId) => markChatRead(chat, readReceipt(messages), undefined, undefined, threadId),
+    chatList: cancelled => getFullChatList(undefined, cancelled),
   };
 }
 
@@ -56,40 +63,48 @@ export async function teamsIO() {
  */
 export async function pollOnce({ config, state, startedAt, io, deliver = sendAlert, poll }) {
   const me = config.alerts?.mentionNames || [];
+  const policies = policiesOf(config);
   const unread = await io.unread();
-  await poll.update({ unreadChats: unread.length, unreadFound: unread.length, unreadCheckedAt: new Date().toISOString(),
-    targets: unread.length, status: 'processing', stage: 'Reading chats' });
+  rememberChats(unread);
   for (const chat of unread) {
-    await poll.update({ currentChat: chat.name, stage: 'Reading messages' });
-    const kind = chatKind(chat.threadId);
     let messages;
-    try { ({ messages } = await io.read(chat.name)); }
+    try { ({ messages } = await io.read(chat.name, chat.threadId)); }
     catch (error) {
       poll.state.errors++;
       logEvent({ kind: 'error', chat: chat.name, error: `Could not read chat: ${errorText(error)}` });
       continue;
     }
-    poll.state.examined++;
     if (!Array.isArray(messages)) messages = [];
     const valid = messages.filter(message => message && typeof message.text === 'string' && typeof message.author === 'string');
     for (const message of [...valid].sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0))) {
       if (!markSeen(state, chat.name, message)) continue;
       if (!(Date.parse(message.time) >= Date.parse(startedAt))) continue;
       poll.state.handled++;
-      const reasons = alertReasons({ chat: chat.name, kind, message, me });
-      const event = { kind: 'message', chat: chat.name, chatKind: kind, author: message.author,
-        text: message.text.slice(0, 1000), time: message.time, reasons };
-      if (reasons.length) {
-        const result = await deliver({ chat: chat.name, author: message.author, text: message.text, time: message.time }, config);
-        event.alert = result;
-        if (!result.delivered) poll.state.errors++;
+      const facts = messageFacts({ chat: chat.name, threadId: chat.threadId, message, me });
+      // My own messages (and the self-chat) never alert; see isSelf.
+      const { matched, delaySeconds } = facts.kind === 'self' || isSelf(message.author, me)
+        ? { matched: [], delaySeconds: null } : matchPolicies(policies, facts);
+      const names = matched.map(policy => policy.name);
+      const alert = { chat: chat.name, author: message.author, text: message.text, time: message.time };
+      const event = { kind: 'message', chat: chat.name, chatKind: facts.kind, author: message.author,
+        text: message.text.slice(0, 1000), time: message.time, policies: names };
+      if (delaySeconds === 0) {
+        event.alert = await deliver(alert, config);
+        if (!event.alert.delivered) poll.state.errors++;
+      } else if (delaySeconds > 0) {
+        const entry = scheduleAlert({ id: randomUUID(), chat: chat.name, author: message.author, text: event.text, time: message.time, policies: names },
+          delaySeconds, async record => {
+            logEvent({ kind: 'alert', chat: record.chat, author: record.author, text: record.text, policies: record.policies,
+              delaySeconds, alert: await deliver(alert, config) });
+          });
+        event.alert = { scheduled: true, delaySeconds, sendAt: entry.sendAt };
       }
       logEvent(event);
     }
     // Opening a chat does not reliably mark it read; acknowledge only a fully captured tail.
     if (valid.length && valid.length === messages.length) {
       try {
-        const result = await io.markRead(chat.name, messages);
+        const result = await io.markRead(chat.name, messages, chat.threadId);
         if (!result?.verified && result?.state !== 'changed') {
           poll.state.errors++;
           logEvent({ kind: 'error', chat: chat.name, error: `Could not mark chat read (${result?.reason || result?.state || 'unconfirmed'})` });
@@ -120,14 +135,27 @@ export async function run({ io, deliver = sendAlert, signal, configLoader = load
   const stopped = () => controller.signal.aborted || signal?.aborted || existsSync(STOP_FILE);
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   rmSync(STOP_FILE, { force: true });
+  cancelOrphanedAlerts(CANCELLED); // a crash or kill left these behind
   logEvent({ kind: 'started', pid: process.pid });
-  let lastError = null;
+  let lastError = null, chatListTried = false;
   try {
     while (!stopped()) {
       try { config = await configLoader(); } catch { /* keep the last valid config */ }
       const intervalMs = Math.max(1000, Number(config.pollIntervalMs) || 15000);
       // Only a real polling pass refreshes the heartbeat.
       try { writeFileSync(HEARTBEAT_FILE, JSON.stringify({ ...owner, at: new Date().toISOString() }) + '\n'); } catch {}
+      // The dashboard's chat picker asks for the full list; load it once per run if missing.
+      // Polling waits meanwhile, so the two never toggle Teams' filters at the same time.
+      if (io.chatList && !chatListTried && !readChatList()) requestChatList();
+      if (io.chatList && chatListRequested()) {
+        chatListTried = true;
+        // The dashboard cancels by deleting the request; the old list is kept.
+        try { logEvent({ kind: 'chats_loaded', count: saveChatList(await io.chatList(() => !chatListRequested() || stopped())) }); }
+        catch (error) {
+          if (error.cancelled) logEvent({ kind: 'chats_cancelled' });
+          else logEvent({ kind: 'error', error: `Could not load the Teams chat list: ${errorText(error)}` });
+        } finally { clearChatListRequest(); }
+      }
       const poll = createPoll(intervalMs);
       let failure;
       try {
@@ -145,6 +173,8 @@ export async function run({ io, deliver = sendAlert, signal, configLoader = load
       while (!stopped() && Date.now() < next) await sleep(250);
     }
   } finally {
+    clearChatListRequest(); // nothing will load it until the monitor starts again
+    await cancelPendingAlerts(CANCELLED);
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop);
     try { if (JSON.parse(readFileSync(HEARTBEAT_FILE, 'utf8')).runId === owner.runId) rmSync(HEARTBEAT_FILE, { force: true }); } catch {}
     logEvent({ kind: 'stopped', pid: process.pid });

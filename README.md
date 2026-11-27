@@ -1,12 +1,12 @@
 # TM
 
-Personal Microsoft Teams monitor (MVP). It reads the new Teams desktop client (WebView2) over the Chrome DevTools Protocol, and alerts an Android phone when a new message is:
+Personal Microsoft Teams monitor (MVP). It reads the new Teams desktop client (WebView2) over the Chrome DevTools Protocol, and alerts an Android phone when a new message matches one of my **alert policies**. Until I save my own, the defaults alert on:
 
 - a **DM** (a one-on-one chat, recognised by Teams' own chat ID ending in `@unq.gbl.spaces`),
 - a real Teams **@mention** of one of my names (`alerts.mentionNames`), or
-- contains the word **"guy"** (any case, whole word: not "guys").
+- the word **"guy"** (any case, whole word: not "guys").
 
-Everything it sees and does is logged and shown on a small web dashboard.
+Everything it sees and does is logged and shown on a small web dashboard, where the policies are edited too.
 
 The previous agentic system (LLM policy, scheduling, presence, Cloudflare Worker, health watchdogs) is preserved at the git tag `archive/agentic-2026-11-10`; stable `main` at that time is tagged `archive/main-2026-11-10`.
 
@@ -31,7 +31,32 @@ alerts:
   mentionNames: [Guy Michaely, Guy]   # my Teams display names
 ```
 
-`mentionNames` is used to skip my own messages and to match @mentions. Unknown keys from older configs are ignored. The dashboard can change the preferred transport and the poll interval.
+`mentionNames` is used to skip my own messages and to match @mentions. Unknown keys from older configs are ignored. The dashboard can change the preferred transport and the poll interval, and edit the alert policies.
+
+## Alert policies
+
+`alerts.policies` is a list; the dashboard's **Alert policies** panel edits it. Each policy has a name, a delay in seconds and a condition built from:
+
+- chat conditions: any message, chat is a DM, chat is a group chat, chat is one of a picked list;
+- text conditions: mentions me, contains a word or phrase (whole words, any case), matches a regex (any case);
+- **and**, **or**, **not**, and **xor** (exactly one of its conditions is true).
+
+```yaml
+alerts:
+  policies:
+    - id: release
+      name: Release chatter, later
+      delaySeconds: 300
+      when:
+        type: and
+        of:
+          - { type: chats, chats: [{ id: "19:…@thread.v2", name: Release Team }] }
+          - { type: not, of: [{ type: contains, value: no action needed }] }
+```
+
+A message alerts when **any** enabled policy matches it: once, after the **shortest** delay among the matching policies. There is no priority between policies; exceptions go inside a condition with **not**. A delayed alert is sent when due even if I read the message meanwhile; stopping the monitor cancels alerts that aren't due yet (logged, never resent). My own messages never alert, whatever the policies say.
+
+Picked chats are stored by Teams' chat ID, so renamed group chats keep matching. The picker uses `data/chats.json`, the full Teams chat list in Teams' order (most recent first): the monitor loads it on its first run and when **Reload chat list** is clicked on the dashboard's **Setup** tab, and moves chats it sees unread while polling to the top. Polling waits while the list loads; a reload can be cancelled, keeping the old list. **Try a message** updates as you type and shows which policies a sample message would match, including an unsaved edit.
 
 ## Running
 
@@ -50,8 +75,11 @@ CLI helpers: `bun src/cli.mjs chats | unread | readchat "Name" | read [n] | stop
 
 ```text
 src/
-  orchestrator.mjs   Poll loop: unread chats → read → rules → alert → mark read → log.
-  rules.mjs          The hardcoded alert rule (DM / mention / "guy").
+  orchestrator.mjs   Poll loop: unread chats → read → policies → alert (now or delayed) → mark read → log.
+  policies.mjs       Alert policies: validation, evaluation, defaults.
+  delayed-alerts.mjs Alerts waiting for a policy's delay (data/pending-alerts.json for cancellation logs).
+  chat-list.mjs      The full Teams chat list for the policy chat picker (data/chats.json).
+  rules.mjs          Chat kind from Teams' chat ID; own-message detection.
   alerts.mjs         FCM + WebSocket delivery: preferred first, then the other, same alertId.
   gui-server.mjs     Dashboard, JSON API, phone WebSocket hub (/ws/alerts), tunnel control.
   dashboard.html     The dashboard page.
@@ -65,7 +93,7 @@ android-app/                         Android companion (unchanged in the MVP).
 
 - Only messages that arrive after the monitor starts can alert; the unread backlog at startup is marked seen, not replayed.
 - Each chat is explicitly marked read after its messages are captured (opening a chat does not reliably do this).
-- My own messages never alert, except in my self-chat, which is the manual test harness: type "guy" there to test end to end.
+- My own messages never alert, including in my self-chat. Teams doesn't mark a chat unread for my own messages, so the self-chat can't be used for testing: use **Send test alert** on the dashboard. When someone else's message makes a chat unread, the monitor reads its recent tail, which can include my messages, so they are excluded explicitly.
 - Delivery: one attempt on the preferred transport, then one on the other. No retries, backoff or saved failover state. With FCM preferred, the phone keeps its WebSocket closed, so the WebSocket backup only helps if the phone happens to be connected.
 
 ## Teams CDP setup

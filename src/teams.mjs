@@ -18,7 +18,8 @@ function connect(wsUrl) {
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
       const msgId = ++id;
-      const timer = setTimeout(() => { pending.delete(msgId); reject(new Error('Teams CDP command timed out')); }, 1500);
+      // Teams' renderer sometimes stalls for a couple of seconds; 1.5s failed a poll every half hour or so.
+      const timer = setTimeout(() => { pending.delete(msgId); reject(new Error('Teams CDP command timed out')); }, 5000);
       pending.set(msgId, { resolve, reject, timer });
       try { ws.send(JSON.stringify({ id: msgId, method, params })); }
       catch (error) { clearTimeout(timer); pending.delete(msgId); reject(error); }
@@ -219,14 +220,17 @@ export async function setUnreadFilter(session, on) {
  * Returns true if a row was found and clicked. Matches exact name first,
  * then a case-insensitive startsWith fallback. exact:true requires one exact leaf row.
  */
-export async function openChat(session, name, { exact = false } = {}) {
+// With a threadId, the row is found by Teams' chat ID: names like "Teams meeting" repeat.
+export async function openChat(session, name, { exact = false, threadId = null } = {}) {
   return await evalOnPage(
     session,
     `(() => {
       const target = ${JSON.stringify(name)}.toLowerCase();
+      const threadId = ${JSON.stringify(threadId)};
+      const rowId = (r) => (r.getAttribute('data-fui-tree-item-value') || r.querySelector('[data-fui-tree-item-value]')?.getAttribute('data-fui-tree-item-value') || '').split('/').pop().split('|').pop();
       const rows = [...document.querySelectorAll('[role="treeitem"]')];
       const rowName = (r) => (r.innerText || '').split('\\n')[0].replace(/\\s+/g, ' ').trim();
-      const matches = rows.filter(r => rowName(r).toLowerCase() === target && !r.querySelector('[role="treeitem"]'));
+      const matches = rows.filter(r => !r.querySelector('[role="treeitem"]') && (threadId ? rowId(r) === threadId : rowName(r).toLowerCase() === target));
       if (${exact} && matches.length !== 1) return false;
       let row = matches[0] || (${!exact} && rows.find(r => rowName(r).toLowerCase().startsWith(target)));
       if (!row) return false;

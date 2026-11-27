@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { markReadOnSession, unreadChatsOnSession, readReceipt } from '../src/teams-read-state.mjs';
 
-function fixture({ unread = true, retained = false, hidden = false, update = true, ambiguous = false, wrongMenu = false, beforeEval = () => {} } = {}) {
+function fixture({ unread = true, retained = false, hidden = false, update = true, ambiguous = false, twin = false, wrongMenu = false, beforeEval = () => {} } = {}) {
   const messages = [{ id: '1', author: 'Alex', time: '2026-10-04T00:00:00Z', text: 'hello', mentions: [], reactions: [] }];
   const state = { unread, retained, hidden, filtered: true, menu: wrongMenu ? 'other' : null, clicks: 0, composer: 'unsent draft', header: 'Alex', top: 100, messages, filters: [] };
   const row = { id: 'row-1', innerText: 'Alex', querySelector: selector => selector === 'time' ? {} : null,
     getAttribute: attr => attr === 'aria-labelledby' ? `${state.unread ? 'chat_list_unread_text ' : ''}chat-title`
       : attr === 'data-fui-tree-item-value' ? 'x|y~z~RecentChats/w|19:a_b@unq.gbl.spaces' : null,
     dispatchEvent: event => { assert.equal(event.type, 'contextmenu'); state.menu = 'row-1'; } };
+  // Another unread chat with the same name, e.g. two "Teams meeting" chats.
+  const twinRow = { id: 'row-2', innerText: 'Alex', querySelector: selector => selector === 'time' ? {} : null,
+    getAttribute: attr => attr === 'aria-labelledby' ? 'chat_list_unread_text chat-title' : attr === 'data-fui-tree-item-value' ? 'x|y~z~RecentChats/w|19:other@thread.v2' : null,
+    dispatchEvent: () => { throw Error('Opened the wrong chat with the same name'); } };
   const command = { getAttribute: () => null, click() { state.clicks++; if (update) state.unread = false; state.menu = null; } };
   const menu = { getAttribute: () => state.menu,
     querySelector: selector => selector.includes(state.unread ? 'change-read-status-menu-item' : 'change-unread-status-menu-item') ? command : null,
@@ -24,7 +28,7 @@ function fixture({ unread = true, retained = false, hidden = false, update = tru
       throw Error('Unexpected selector ' + selector);
     },
     querySelectorAll(selector) {
-      if (selector === '[role="treeitem"]') return !state.hidden && (!state.filtered || state.unread || state.retained) ? (ambiguous ? [row, row] : [row]) : [];
+      if (selector === '[role="treeitem"]') return !state.hidden && (!state.filtered || state.unread || state.retained) ? (ambiguous ? [row, row] : twin ? [row, twinRow] : [row]) : [];
       if (selector === '[role="menu"]') return state.menu ? [menu] : [];
       if (selector === 'button,[role="button"]') return [button];
       if (selector === '[data-tid="chat-pane-message"]') return state.messages.map(message => ({
@@ -78,6 +82,14 @@ for (const options of [{ ambiguous: true }, { wrongMenu: true }, { update: false
   assert.equal((await markReadOnSession(f.session, 'Alex', f.receipt)).verified, false);
   assert.equal(f.state.clicks, options.update === false ? 1 : 0, 'No repeated mark-read attempts or wrong menu clicks');
 }
+{
+  // Same-named chats: both are listed, and the right one is acknowledged by its chat ID.
+  const f = fixture({ twin: true });
+  assert.deepEqual(await unreadChatsOnSession(f.session), [ALEX, { name: 'Alex', threadId: '19:other@thread.v2' }]);
+  assert.equal((await markReadOnSession(f.session, 'Alex', f.receipt)).reason, 'ambiguous-chat', 'by name alone it refuses to guess');
+  assert.deepEqual(await markReadOnSession(f.session, 'Alex', f.receipt, undefined, ALEX.threadId), { verified: true, state: 'read', attempted: true });
+  assert.equal(f.state.clicks, 1);
+}
 for (const change of [state => { state.header = 'Someone else'; }, state => { state.top = 0; }, state => { state.messages[0].text = 'changed'; }]) {
   const f = fixture(); change(f.state);
   assert.equal((await markReadOnSession(f.session, 'Alex', f.receipt)).state, 'changed');
@@ -95,4 +107,4 @@ for (const change of [state => { state.header = 'Someone else'; }, state => { st
   await assert.rejects(markReadOnSession(f.session, 'Alex', f.receipt, async () => { throw Error('stopped'); }), /stopped/);
   assert.equal(f.state.clicks, 0); assert.equal(f.state.menu, null);
 }
-console.log('Teams unread checks passed: actual unread markers, retained-row refresh, exact-menu acknowledgement, verification, snapshot races, draft preservation and Teams chat IDs.');
+console.log('Teams unread checks passed: actual unread markers, retained-row refresh, exact-menu acknowledgement, verification, snapshot races, draft preservation, Teams chat IDs and same-named chats.');

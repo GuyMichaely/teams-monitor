@@ -11,3 +11,6 @@ alerts:
     serviceAccountFile: config/fcm-service-account.json
   # Your Teams display names: used to skip your own messages and match @mentions.
   mentionNames: []
+  # Alert policies are edited on the dashboard. Without this key the defaults apply:
+  # DMs, @mentions of mentionNames, and the word "guy". See README "Alert policies".
+  # policies: []

@@ -6,6 +6,8 @@ import { startGui } from '../src/gui-server.mjs';
 import { logEvent } from '../src/state.mjs';
 import { FCM_REGISTRATION_FILE } from '../src/fcm-registration.mjs';
 import { DASHBOARD_PAGE } from '../src/dashboard-page.mjs';
+import { CONFIG_FILE } from '../src/local-paths.mjs';
+import { requestChatList } from '../src/chat-list.mjs';
 
 process.env.GUI_SMOKE_TOKEN = 'gui-token';
 const config = await loadConfig();
@@ -30,7 +32,6 @@ try {
 
   const overview = (await json('/api/overview')).body;
   assert.equal(overview.orchestrator.running, false);
-  assert.deepEqual(overview.names, ['Guy Michaely']);
   assert.equal(overview.delivery.primaryTransport, 'fcm');
   assert.equal(overview.delivery.fallbackTransport, 'websocket');
   assert.equal(overview.delivery.phonesConnected, 0);
@@ -68,6 +69,35 @@ try {
   assert.equal(test.delivered, null);
   assert.deepEqual(test.attempts.map(a => a.transport), ['websocket', 'fcm']);
 
+  // Alert policies: defaults until saved, validated saves, and trying a message against a draft.
+  const initial = (await json('/api/policies')).body;
+  assert.equal(initial.usingDefaults, true);
+  assert.deepEqual(initial.policies.map(p => p.id), ['dms', 'mentions', 'name']);
+  const before = await readFile(CONFIG_FILE, 'utf8');
+  const invalid = await json('/api/policies', 'PUT', { policies: [{ id: 'x', name: 'X', delaySeconds: 0, when: { type: 'regex', value: '(' } }] });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.body.error, /invalid regex/);
+  assert.equal(await readFile(CONFIG_FILE, 'utf8'), before, 'an invalid save leaves the config alone');
+  const mine = [{ id: 'later', name: 'Later', delaySeconds: 90, when: { type: 'and', of: [{ type: 'group' }, { type: 'not', of: [{ type: 'contains', value: 'lunch' }] }] } }];
+  assert.equal((await json('/api/policies', 'PUT', { policies: mine })).status, 200);
+  assert.deepEqual((await loadConfig()).alerts.policies, mine);
+  assert.equal((await json('/api/policies')).body.usingDefaults, false);
+  const tried = (await json('/api/policies/try', 'POST', { policies: mine, sample: { chatId: '19:x@thread.v2', chatName: 'Project X', text: 'review please' } })).body;
+  assert.deepEqual(tried, { ok: true, matched: [{ id: 'later', name: 'Later', delaySeconds: 90 }], delaySeconds: 90 });
+  assert.equal((await json('/api/policies/try', 'POST', { policies: mine, sample: { chatId: '19:x@thread.v2', chatName: 'Project X', text: 'lunch?' } })).body.delaySeconds, null);
+  assert.equal((await json('/api/policies/try', 'POST', { policies: 'nope', sample: {} })).status, 400);
+
+  // The chat list comes from the monitor; asking for a reload needs a running monitor.
+  assert.deepEqual((await json('/api/chats')).body, { loadedAt: null, chats: [], requested: false });
+  assert.equal((await json('/api/chats/refresh', 'POST')).status, 409);
+  // Cancelling deletes the request the monitor is working on; the list itself is untouched.
+  requestChatList();
+  assert.equal((await json('/api/chats')).body.requested, true);
+  assert.equal((await json('/api/overview')).body.chatListLoading, false, 'polling only pauses while a monitor is running');
+  assert.deepEqual((await json('/api/chats/cancel', 'POST')).body, { ok: true, cancelled: true });
+  assert.equal((await json('/api/chats')).body.requested, false);
+  assert.deepEqual((await json('/api/chats/cancel', 'POST')).body, { ok: true, cancelled: false });
+
   assert.equal((await json('/api/unknown')).status, 404);
-  console.log('GUI: auth, overview, newest-first events, FID registration ordering, control sync, settings, alert ingress and test alert passed.');
+  console.log('GUI: auth, overview, newest-first events, FID registration ordering, control sync, settings, alert ingress, test alert, policies and chat list passed.');
 } finally { await close(); }

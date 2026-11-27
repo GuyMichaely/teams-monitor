@@ -11,7 +11,18 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
-  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  .layout { display: flex; min-height: 100vh; }
+  nav.side { width: 150px; flex: none; background: #11141a; border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 4px; }
+  nav.side .brand { font-size: 20px; font-weight: 600; padding: 0 8px 12px; }
+  nav.side a { color: var(--muted); text-decoration: none; padding: 6px 8px; border-radius: 6px; }
+  nav.side a:hover { background: #1d2128; color: var(--text); }
+  nav.side a.active { background: #1f4f73; color: var(--text); }
+  main { flex: 1; min-width: 0; max-width: 1100px; margin: 0 auto; padding: 16px; }
+  @media (max-width: 700px) {
+    .layout { flex-direction: column; min-height: 0; }
+    nav.side { width: auto; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; }
+    nav.side .brand { padding: 0 10px 0 0; }
+  }
   h1 { font-size: 20px; margin: 0; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
@@ -28,7 +39,7 @@
   .tabs button.active { background: #1f4f73; border-color: #2c6a98; }
   input[type=search] { flex: 1; min-width: 160px; }
   .events { list-style: none; margin: 0; padding: 0; }
-  .event { border-top: 1px solid var(--line); padding: 9px 2px; display: grid; grid-template-columns: 92px 1fr; gap: 10px; }
+  .event { border-top: 1px solid var(--line); padding: 9px 2px; display: grid; grid-template-columns: 136px 1fr; gap: 10px; }
   .event:first-child { border-top: 0; }
   .time { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 2px; }
   .who { font-weight: 600; } .chat { color: var(--muted); }
@@ -43,15 +54,60 @@
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
   #notice { min-height: 18px; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .panel-head .label { margin: 0; }
+  .policies { list-style: none; margin: 8px 0 0; padding: 0; }
+  .policy { border-top: 1px solid var(--line); padding: 9px 2px; }
+  .policy:first-child { border-top: 0; }
+  .policy.off strong, .policy.off .when { opacity: .5; }
+  .policy-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .policy-head .spacer { flex: 1; }
+  .policy-head .actions { display: flex; gap: 8px; margin-left: auto; }
+  .when { margin-top: 3px; }
+  .policy.editing { background: #191d23; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 6px 0; }
+  .cond { margin-top: 6px; }
+  .cond-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .cond-head input[type=text] { min-width: 180px; flex: 1; }
+  .cond .children { margin-left: 14px; padding-left: 10px; border-left: 2px solid #2f4a63; }
+  .cond .children > button { margin-top: 6px; }
+  button.icon { padding: 1px 8px; color: var(--muted); }
+  .picker { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; flex: 1; }
+  .chip.pick { margin-left: 0; color: var(--text); padding-right: 2px; }
+  .chip.pick button { border: 0; background: none; padding: 0 5px; color: var(--muted); }
+  .chip.policy-chip { background: #3b2f12; color: var(--warn); }
+  details.try { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+  details summary { cursor: pointer; color: var(--muted); }
+  /* The reload button's labels share one grid cell, so it keeps its width when they swap. */
+  button.reload { display: inline-grid; }
+  button.reload > span { grid-area: 1 / 1; visibility: hidden; }
+  button.reload > .idle, button.reload.loading > .busy { visibility: visible; }
+  button.reload.loading > .idle { visibility: hidden; }
+  button.reload.loading { border-color: #2c6a98; }
+  button.reload .busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (hover: hover) {
+    button.reload.loading:hover { border-color: var(--bad); color: var(--bad); }
+    button.reload.loading:hover > .busy { visibility: hidden; }
+    button.reload.loading:hover > .cancel { visibility: visible; }
+  }
+  .chat-list { list-style: none; margin: 8px 0 0; padding: 0; columns: 2 260px; }
+  .chat-list li { padding: 2px 0; break-inside: avoid; }
 </style>
 </head>
 <body>
+<div class="layout">
+<nav class="side">
+  <div class="brand">TM</div>
+  <a href="#main" data-tab="main">Main</a>
+  <a href="#setup" data-tab="setup">Setup</a>
+</nav>
 <main>
   <header>
-    <h1>TM</h1>
+    <h1 id="pageTitle">Main</h1>
     <div id="notice" class="hint" role="status"></div>
   </header>
 
+  <div data-page="main">
   <section class="grid">
     <div class="panel">
       <div class="label">Monitor</div>
@@ -74,26 +130,56 @@
         <button id="testAlert">Send test alert</button>
       </div>
     </div>
-    <div class="panel">
-      <div class="label">Alerts on</div>
-      <div class="value">DMs, @mentions of me, “guy” in a message</div>
-      <div class="hint" id="names"></div>
-      <div class="hint" id="supervisor"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="label">Alert policies</div>
+      <button id="addPolicy" class="primary">Add policy</button>
     </div>
+    <div class="hint" id="policyHint"></div>
+    <ul class="policies" id="policies"><li class="empty">Loading…</li></ul>
+    <details class="try">
+      <summary>Try a message</summary>
+      <div class="row">
+        <input id="tryChat" list="chatOptions" placeholder="Chat">
+        <input id="tryText" placeholder="Message text" style="flex:1;min-width:180px">
+        <label class="hint"><input type="checkbox" id="tryMention"> mentions me</label>
+      </div>
+      <div class="result" id="tryResult"></div>
+    </details>
+    <datalist id="chatOptions"></datalist>
   </section>
 
   <section class="panel">
     <div class="row" style="margin-top:0">
       <div class="tabs row" style="margin-top:0">
-        <button data-filter="all" class="active">All</button>
-        <button data-filter="alerts">Alerts</button>
-        <button data-filter="errors">Errors</button>
+        <button data-filter="alerts" class="active">Alerts</button>
+        <button data-filter="errors" class="active">Errors</button>
+        <button data-filter="log" class="active">Log</button>
       </div>
       <input id="search" type="search" placeholder="Search chat, author or text">
     </div>
     <ul class="events" id="events"><li class="empty">Loading…</li></ul>
   </section>
+  </div>
+
+  <div data-page="setup" hidden>
+  <section class="panel">
+    <div class="panel-head">
+      <div class="label">Teams chat list</div>
+      <button id="reloadChats" class="reload"><span class="idle">Reload chat list</span><span class="busy">Reloading chat list…</span><span class="cancel">Cancel, keep current list</span></button>
+    </div>
+    <div class="value" id="chatListState" style="margin-top:6px">Loading…</div>
+    <div class="hint" style="margin-top:4px">The chats offered when a policy picks chats, in Teams' order. Reloading opens Teams' full chat list, which takes several seconds; polling waits until it finishes. Cancelling keeps the current list. Chats that become unread while polling are added and moved to the top automatically.</div>
+    <details style="margin-top:10px">
+      <summary id="chatListSummary">Show chats</summary>
+      <ul class="chat-list" id="chatListItems"></ul>
+    </details>
+  </section>
+  </div>
 </main>
+</div>
 
 <dialog id="login">
   <form method="dialog" id="loginForm">
@@ -108,16 +194,11 @@
 const $ = id => document.getElementById(id);
 let token = "";
 try { token = localStorage.guiToken || ""; } catch {}
-let filter = "all", events = [], overviewData = null;
+const CATEGORIES = ["alerts", "errors", "log"];
+let filters = new Set(CATEGORIES), events = [], overviewData = null, lastCompletedAt = null;
+let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], loadedAt: null }, focusPicker = null;
 
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const ago = iso => {
-  const ms = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(ms)) return "never";
-  if (ms < 60000) return Math.max(0, Math.round(ms / 1000)) + "s ago";
-  if (ms < 3600000) return Math.round(ms / 60000) + "m ago";
-  return Math.round(ms / 3600000) + "h ago";
-};
 const when = iso => {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return "";
@@ -125,6 +206,11 @@ const when = iso => {
   return date.toDateString() === new Date().toDateString() ? time : date.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
 };
 const notice = text => { $("notice").textContent = text; };
+let stickyTimer = null;
+function stickyNotice(text) {
+  $("notice").dataset.sticky = "1"; notice(text);
+  clearTimeout(stickyTimer); stickyTimer = setTimeout(() => { $("notice").dataset.sticky = ""; }, 8000);
+}
 
 async function api(path, method = "GET", body) {
   const response = await fetch(path, { method, cache: "no-store", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -135,14 +221,36 @@ async function api(path, method = "GET", body) {
   return value;
 }
 
+// The time comes from the last refresh; the countdown ticks locally every second.
+function renderPoll() {
+  const p = overviewData?.poll;
+  if (!p) { $("pollState").textContent = overviewData ? "No poll yet" : ""; return; }
+  if (p.completedAt) lastCompletedAt = p.completedAt;
+  let text = lastCompletedAt ? "Last poll " + when(lastCompletedAt) : "";
+  const running = overviewData.orchestrator.running;
+  if (running && overviewData.chatListLoading) {
+    text += (text ? " · " : "") + "paused while the chat list loads";
+  } else if (!p.completedAt && running) {
+    // Mid-poll: keep the previous time; the per-second tick refetches until it finishes.
+    text += text ? " · polling now" : "Polling now";
+    refresh();
+  } else if (running && p.completedAt && p.nextPollAt) {
+    const seconds = Math.ceil((Date.parse(p.nextPollAt) - Date.now()) / 1000);
+    text += seconds > 0 ? " · next in " + seconds + "s" : " · polling now";
+    // A poll takes a second or two; fetch its result then instead of waiting for the 5s refresh.
+    if (seconds <= -1) refresh();
+  }
+  if (p.status === "error") text += " · failed: " + (p.error || "unknown");
+  else if (p.errors) text += " · " + p.errors + " errors";
+  $("pollState").textContent = text || "No poll yet";
+}
+
 function renderOverview(o) {
   overviewData = o;
   const m = o.orchestrator;
-  const state = m.running ? ["good", "Running (PID " + m.pid + ")"] : m.stale ? ["warn", "Not responding (PID " + m.pid + ")"] : ["bad", o.stopRequested ? "Stopped" : "Not running"];
+  const state = m.running ? ["good", "Running"] : m.stale ? ["warn", "Not responding"] : ["bad", o.stopRequested ? "Stopped" : "Not running"];
   $("monitorState").innerHTML = '<span class="dot ' + state[0] + '"></span>' + escapeHtml(state[1]);
-  const p = o.poll;
-  $("pollState").textContent = p ? "Last poll " + ago(p.updatedAt) + " · " + (p.unreadChats ?? "?") + " unread chats" +
-    (p.status === "error" ? " · failed: " + (p.error || "unknown") : p.errors ? " · " + p.errors + " errors" : "") : "No poll yet";
+  renderPoll();
   $("start").disabled = m.running || m.stale; $("stop").disabled = !m.running && !m.stale;
   if (document.activeElement !== $("interval")) $("interval").value = Math.round(o.pollIntervalMs / 1000);
   const d = o.delivery, name = t => t === "fcm" ? "FCM" : "WebSocket";
@@ -150,32 +258,319 @@ function renderOverview(o) {
   $("deliveryDetail").textContent = "FCM " + (d.fcmConfigured ? (d.fcmRegisteredAt ? "ready" : "configured, phone not registered") : "not configured") +
     " · " + d.phonesConnected + " phone" + (d.phonesConnected === 1 ? "" : "s") + " on WebSocket";
   if (document.activeElement !== $("transport")) $("transport").value = d.primaryTransport;
-  $("names").textContent = "My names: " + (o.names.length ? o.names.join(", ") : "none set (config alerts.mentionNames)");
-  $("supervisor").textContent = "GUI supervisor: " + (o.supervisor?.label || "unknown");
+  if (o.chatListLoading && !chatList.requested) loadChats().catch(() => {}); // e.g. the monitor's first-run load
+}
+
+const alertFailed = alert => !!alert && !alert.scheduled && !alert.delivered;
+
+function alertResult(alert, sentLabel) {
+  if (!alert) return '<div class="result muted">Ignored</div>';
+  if (alert.scheduled) return '<div class="result muted">Alert waiting · sends ' + escapeHtml(when(alert.sendAt)) + " (" + escapeHtml(fmtDelay(alert.delaySeconds)) + ")</div>";
+  const attempts = (alert.attempts || []).map(a => (a.ok ? "✓ " : "✗ ") + a.transport + (a.ok ? "" : ": " + a.error)).join(" · ");
+  return '<div class="result ' + (alert.delivered ? "ok" : "fail") + '">' + (alert.delivered ? sentLabel : "Alert failed") + " · " + escapeHtml(attempts) + "</div>";
+}
+
+function messageHtml(e, time, result) {
+  // Older entries carry the hardcoded reasons the MVP used before policies.
+  const tags = (e.policies || (e.reasons || []).map(r => ({ dm: "DM", mention: "@mention", name: "name" }[r] || r)))
+    .map(name => '<span class="chip policy-chip">' + escapeHtml(name) + "</span>").join("");
+  return '<li class="event"><div class="time">' + escapeHtml(when(time)) + '</div><div><span class="who">' + escapeHtml(e.author) +
+    '</span> <span class="chat">in ' + escapeHtml(e.chat) + "</span>" + (e.chatKind ? '<span class="chip">' + escapeHtml(e.chatKind) + "</span>" : "") + tags +
+    '<div class="text">' + escapeHtml(e.text) + "</div>" + result + "</div></li>";
 }
 
 function eventHtml(e) {
-  if (e.kind === "message") {
-    const reasons = (e.reasons || []).map(r => '<span class="chip reason">' + escapeHtml({ dm: "DM", mention: "@mention", name: "name" }[r] || r) + "</span>").join("");
-    let result = '<div class="result muted">Ignored</div>';
-    if (e.alert) {
-      const attempts = (e.alert.attempts || []).map(a => (a.ok ? "✓ " : "✗ ") + a.transport + (a.ok ? "" : ": " + a.error)).join(" · ");
-      result = '<div class="result ' + (e.alert.delivered ? "ok" : "fail") + '">' + (e.alert.delivered ? "Alerted · " : "Alert failed · ") + escapeHtml(attempts) + "</div>";
-    }
-    return '<li class="event"><div class="time">' + escapeHtml(when(e.time || e.at)) + '</div><div><span class="who">' + escapeHtml(e.author) +
-      '</span> <span class="chat">in ' + escapeHtml(e.chat) + "</span>" + '<span class="chip">' + escapeHtml(e.chatKind || "") + "</span>" + reasons +
-      '<div class="text">' + escapeHtml(e.text) + "</div>" + result + "</div></li>";
-  }
-  const system = { started: "Monitor started", stopped: "Monitor stopped", recovered: e.message }[e.kind];
+  if (e.kind === "message") return messageHtml(e, e.time || e.at, alertResult(e.alert, "Alerted"));
+  if (e.kind === "alert") return messageHtml(e, e.at, alertResult(e.alert, "Delayed alert sent"));
+  if (e.kind === "alert_cancelled") return messageHtml(e, e.at, '<div class="result muted">Delayed alert cancelled · ' + escapeHtml(e.reason || "") + "</div>");
+  const system = { started: "Monitor started", stopped: "Monitor stopped", recovered: e.message,
+    chats_loaded: "Loaded " + e.count + " chats from Teams", chats_cancelled: "Chat list reload cancelled; kept the previous list" }[e.kind];
   const text = e.kind === "error" ? (e.chat ? e.chat + ": " : "") + e.error : system || e.kind;
   return '<li class="event ' + (e.kind === "error" ? "error" : "system") + '"><div class="time">' + escapeHtml(when(e.at)) + '</div><div class="text">' + escapeHtml(text) + "</div></li>";
 }
 
+// A failed alert is both an alert and an error; anything that is neither is log.
+function categories(e) {
+  const list = [];
+  if (e.alert || e.kind === "alert" || e.kind === "alert_cancelled") list.push("alerts");
+  if (e.kind === "error" || alertFailed(e.alert)) list.push("errors");
+  return list.length ? list : ["log"];
+}
+
 function renderEvents() {
   const query = $("search").value.trim().toLowerCase();
-  const shown = events.filter(e => (filter === "all" || (filter === "alerts" ? !!e.alert : e.kind === "error" || (e.alert && !e.alert.delivered))) &&
-    (!query || [e.chat, e.author, e.text, e.error].some(v => String(v || "").toLowerCase().includes(query))));
+  const shown = events.filter(e => categories(e).some(c => filters.has(c)) &&
+    (!query || [e.chat, e.author, e.text, e.error, ...(e.policies || [])].some(v => String(v || "").toLowerCase().includes(query))));
   $("events").innerHTML = shown.length ? shown.map(eventHtml).join("") : '<li class="empty">Nothing to show.</li>';
+}
+
+// ---- alert policies ----------------------------------------------------------
+
+const TYPE_LABELS = { and: "All of (AND)", or: "Any of (OR)", xor: "Exactly one of (XOR)", not: "Not",
+  any: "Any message", dm: "Chat is a DM", group: "Chat is a group chat", chats: "Chat is one of…",
+  mentionsMe: "Mentions me", contains: "Contains word or phrase", regex: "Matches regex" };
+const TYPE_GROUPS = [["Combine", ["and", "or", "xor", "not"]], ["Chat", ["any", "dm", "group", "chats"]], ["Text", ["mentionsMe", "contains", "regex"]]];
+const isGroup = type => ["and", "or", "xor", "not"].includes(type);
+const newId = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const POLICY_HINT = "A message alerts when any enabled policy matches it: once, after the shortest delay among those policies. Your own messages never alert.";
+
+function fmtDelay(seconds) {
+  if (!seconds) return "immediately";
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+  return "after " + [h && h + "h", m && m + "m", s && s + "s"].filter(Boolean).join(" ");
+}
+
+function describe(node, nested) {
+  const join = word => {
+    const text = node.of.map(child => describe(child, true)).join(" " + word + " ");
+    return nested && node.of.length > 1 ? "(" + text + ")" : text;
+  };
+  switch (node.type) {
+    case "and": return join("and");
+    case "or": return join("or");
+    case "xor": return "exactly one of (" + node.of.map(child => describe(child, false)).join("; ") + ")";
+    case "not": return "not " + (node.of[0] ? describe(node.of[0], true) : "…");
+    case "any": return "any message";
+    case "dm": return "in a DM";
+    case "group": return "in a group chat";
+    case "chats": return node.chats.length ? "in " + node.chats.map(chat => chat.name).join(" or ") : "in (no chats picked)";
+    case "mentionsMe": return "mentions me";
+    case "contains": return "contains “" + (node.value || "…") + "”";
+    case "regex": return "matches /" + (node.value || "…") + "/";
+    default: return node.type;
+  }
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on") || key === "checked" || key === "value" || key === "disabled") node[key] = value;
+    else if (value !== undefined && value !== null && value !== false) node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) if (child != null && child !== false) node.append(child.nodeType ? child : String(child));
+  return node;
+}
+
+// Changing a condition's type keeps what still fits: a leaf turned into a group becomes its first child.
+function setType(node, type) {
+  const old = { ...node };
+  for (const key of Object.keys(node)) delete node[key];
+  node.type = type;
+  if (isGroup(type)) node.of = isGroup(old.type) ? (type === "not" ? old.of.slice(0, 1) : old.of) : [old];
+  else if (type === "chats") node.chats = old.type === "chats" ? old.chats : [];
+  else if (type === "contains" || type === "regex") node.value = old.value || "";
+}
+
+function chatPicker(node) {
+  const input = el("input", { type: "text", list: "chatOptions", placeholder: "Add a chat…", style: "min-width:160px" });
+  input.onchange = () => {
+    const name = input.value.trim();
+    if (!name) return;
+    const found = chatList.chats.find(chat => chat.name === name);
+    // A name not in the list still works, matched by name instead of Teams' chat ID.
+    node.chats.push(found ? { id: found.id, name: found.name } : { name });
+    focusPicker = node;
+    renderPolicies();
+  };
+  if (focusPicker === node) setTimeout(() => input.focus());
+  return el("span", { class: "picker" },
+    node.chats.map((chat, index) => el("span", { class: "chip pick", title: chat.id || "Matched by name" }, chat.name + (chat.id ? "" : " (by name)"),
+      el("button", { type: "button", title: "Remove", onclick: () => { node.chats.splice(index, 1); renderPolicies(); } }, "×"))),
+    input);
+}
+
+function conditionEditor(node, onRemove) {
+  const select = el("select", {}, TYPE_GROUPS.map(([label, types]) => el("optgroup", { label }, types.map(type => el("option", { value: type }, TYPE_LABELS[type])))));
+  select.value = node.type;
+  select.onchange = () => { setType(node, select.value); renderPolicies(); };
+  const head = el("div", { class: "cond-head" }, select);
+  if (node.type === "contains" || node.type === "regex")
+    head.append(el("input", { type: "text", value: node.value || "", placeholder: node.type === "regex" ? "Pattern, e.g. deploy(ed|ment)" : "Word or phrase",
+      oninput: event => { node.value = event.target.value; updateSummary(); } }));
+  if (node.type === "chats") head.append(chatPicker(node));
+  if (onRemove) head.append(el("button", { type: "button", class: "icon", title: "Remove this condition", onclick: onRemove }, "×"));
+  const box = el("div", { class: "cond" }, head);
+  if (isGroup(node.type)) {
+    const children = el("div", { class: "children" });
+    node.of.forEach((child, index) => children.append(conditionEditor(child, () => { node.of.splice(index, 1); renderPolicies(); })));
+    if (node.type !== "not" || !node.of.length)
+      children.append(el("button", { type: "button", onclick: () => { node.of.push({ type: "contains", value: "" }); renderPolicies(); } }, "+ Condition"));
+    box.append(children);
+  }
+  return box;
+}
+
+function updateSummary() {
+  const summary = $("policySummary");
+  if (summary && editing) summary.textContent = "Reads as: alert when " + describe(editing.draft.when, false) + ", " + fmtDelay(editing.draft.delaySeconds) + ".";
+  scheduleTry();
+}
+
+function policyEditor() {
+  const draft = editing.draft;
+  return el("li", { class: "policy editing" },
+    el("div", { class: "row", style: "margin-top:0" },
+      el("label", { class: "hint" }, "Name ", el("input", { type: "text", value: draft.name, placeholder: "e.g. Release chatter", oninput: event => { draft.name = event.target.value; scheduleTry(); } })),
+      el("label", { class: "hint" }, "Delay ", el("input", { type: "number", min: 0, max: maxDelay, value: String(draft.delaySeconds), style: "width:90px",
+        oninput: event => { draft.delaySeconds = event.target.value === "" ? 0 : Number(event.target.value); updateSummary(); } }), " s"),
+      el("label", { class: "hint" }, el("input", { type: "checkbox", checked: draft.enabled !== false, onchange: event => { draft.enabled = event.target.checked; scheduleTry(); } }), " Enabled")),
+    el("div", { style: "margin-top:4px" }),
+    conditionEditor(draft.when, null),
+    el("div", { class: "hint when", id: "policySummary" }),
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: saveEdit }, "Save"),
+      el("button", { onclick: () => { editing = null; renderPolicies(); } }, "Cancel"),
+      el("span", { class: "fail", id: "editorError" })));
+}
+
+function renderPolicies() {
+  const list = $("policies");
+  list.replaceChildren();
+  policies.forEach((policy, index) => {
+    if (editing?.index === index) return list.append(policyEditor());
+    // The condition shows as a tooltip; Edit shows it in full.
+    list.append(el("li", { class: "policy" + (policy.enabled === false ? " off" : ""), title: "Alerts when " + describe(policy.when, false) },
+      el("div", { class: "policy-head" },
+        el("label", { title: "Enabled" }, el("input", { type: "checkbox", checked: policy.enabled !== false, disabled: !!editing,
+          onchange: event => toggleEnabled(index, event.target.checked) }), " ", el("strong", {}, policy.name)),
+        el("span", { class: "hint" }, fmtDelay(policy.delaySeconds)),
+        el("span", { class: "spacer" }),
+        el("span", { class: "actions" },
+          el("button", { onclick: () => startEdit(index), disabled: !!editing }, "Edit"),
+          el("button", { onclick: () => removePolicy(index), disabled: !!editing }, "Delete")))));
+  });
+  if (editing?.index === -1) list.append(policyEditor());
+  if (!list.children.length) list.append(el("li", { class: "empty" }, "No policies: nothing alerts."));
+  $("addPolicy").disabled = !!editing;
+  $("policyHint").textContent = POLICY_HINT + (usingDefaults ? " These are the built-in defaults until you save a change." : "");
+  updateSummary();
+  scheduleTry();
+  focusPicker = null;
+}
+
+function startEdit(index) {
+  editing = index < 0
+    ? { index: -1, draft: { id: newId(), name: "", enabled: true, delaySeconds: 0, when: { type: "contains", value: "" } } }
+    : { index, draft: structuredClone(policies[index]) };
+  renderPolicies();
+}
+
+async function savePolicies(next) {
+  const result = await api("/api/policies", "PUT", { policies: next });
+  policies = result.policies;
+  usingDefaults = false;
+}
+
+async function saveEdit() {
+  const draft = { ...editing.draft, name: editing.draft.name.trim() };
+  const next = policies.slice();
+  if (editing.index < 0) next.push(draft); else next[editing.index] = draft;
+  try { await savePolicies(next); editing = null; renderPolicies(); notice("Policy saved."); }
+  catch (error) { $("editorError").textContent = error.message; }
+}
+
+async function toggleEnabled(index, enabled) {
+  const next = structuredClone(policies);
+  next[index].enabled = enabled;
+  try { await savePolicies(next); notice(enabled ? "Policy enabled." : "Policy disabled."); } catch (error) { notice(error.message); }
+  renderPolicies();
+}
+
+async function removePolicy(index) {
+  if (!confirm("Delete the policy “" + policies[index].name + "”?")) return;
+  try { await savePolicies(policies.filter((_, i) => i !== index)); notice("Policy deleted."); } catch (error) { notice(error.message); }
+  renderPolicies();
+}
+
+async function loadPolicies() {
+  try {
+    const result = await api("/api/policies");
+    policies = result.policies; usingDefaults = result.usingDefaults; maxDelay = result.maxDelaySeconds;
+    renderPolicies();
+  } catch (error) { $("policies").replaceChildren(el("li", { class: "empty" }, "Could not load policies: " + error.message)); }
+}
+
+const KIND_LABELS = { dm: "DM", group: "Group chat" };
+async function loadChats() {
+  chatList = await api("/api/chats");
+  $("chatOptions").replaceChildren(...chatList.chats.map(chat => el("option", { value: chat.name }, KIND_LABELS[chat.kind] || "")));
+  $("chatListState").textContent = chatList.loadedAt ? chatList.chats.length + " chats · loaded " + when(chatList.loadedAt) : "Not loaded yet";
+  $("chatListSummary").textContent = "Show chats (" + chatList.chats.length + ")";
+  $("chatListItems").replaceChildren(...chatList.chats.map(chat =>
+    el("li", {}, chat.name, KIND_LABELS[chat.kind] ? el("span", { class: "chip" }, KIND_LABELS[chat.kind]) : null)));
+  renderReload();
+  if (chatList.requested) watchReload();
+  scheduleTry();
+}
+
+// ---- chat list reload ---------------------------------------------------------
+// While the monitor loads the list the button reads "Reloading…"; hovering turns it
+// into Cancel (on touch screens a tap cancels). The request file is the job: the
+// monitor stops when the dashboard deletes it.
+let watching = false, reloadBefore, reloadCancelled = false;
+function renderReload() {
+  const loading = !!chatList.requested;
+  $("reloadChats").classList.toggle("loading", loading);
+  $("reloadChats").title = loading ? "Cancel and keep the current list" : "";
+}
+async function watchReload() {
+  if (watching) return;
+  watching = true;
+  try {
+    do { await new Promise(resolve => setTimeout(resolve, 1000)); await loadChats(); } while (chatList.requested);
+  } catch { /* the next refresh retries */ }
+  finally { watching = false; }
+  if (reloadCancelled) { reloadCancelled = false; return; }
+  if (reloadBefore === undefined) return;
+  stickyNotice(chatList.loadedAt !== reloadBefore ? "Loaded " + chatList.chats.length + " chats from Teams." : "The chat list didn't load; see Errors on the Main tab.");
+  reloadBefore = undefined;
+}
+async function reloadClicked() {
+  try {
+    if (chatList.requested) {
+      reloadCancelled = true; reloadBefore = undefined;
+      await api("/api/chats/cancel", "POST");
+      chatList.requested = false; renderReload();
+      stickyNotice("Reload cancelled; kept the current chat list.");
+    } else {
+      await api("/api/chats/refresh", "POST");
+      reloadBefore = chatList.loadedAt; reloadCancelled = false;
+      chatList.requested = true; renderReload(); watchReload();
+    }
+  } catch (error) { stickyNotice(error.message); }
+}
+
+// Reruns shortly after any change to the sample, the policies or the draft being edited.
+let tryTimer = null, trySeq = 0;
+function scheduleTry() { clearTimeout(tryTimer); tryTimer = setTimeout(tryMessage, 250); }
+async function tryMessage() {
+  const name = $("tryChat").value.trim();
+  const chat = chatList.chats.find(c => c.name === name);
+  // A draft without a name yet can still be tried.
+  const draft = editing && { ...editing.draft, name: editing.draft.name.trim() || "Unsaved policy" };
+  const list = !editing ? policies : editing.index < 0 ? [...policies, draft] : policies.map((p, i) => i === editing.index ? draft : p);
+  const seq = ++trySeq;
+  if (!name && !$("tryText").value.trim() && !$("tryMention").checked) {
+    $("tryResult").className = "result muted";
+    $("tryResult").textContent = "Pick a chat or type a message to see which policies it matches.";
+    return;
+  }
+  try {
+    const result = await api("/api/policies/try", "POST", { policies: list,
+      sample: { chatId: chat?.id || null, chatName: name, text: $("tryText").value, mentionsMe: $("tryMention").checked } });
+    if (seq !== trySeq) return; // a newer edit already asked
+    $("tryResult").className = "result " + (result.delaySeconds === null ? "muted" : "ok");
+    $("tryResult").textContent = (result.delaySeconds === null ? "No alert: no enabled policy matches." :
+      "Alerts " + fmtDelay(result.delaySeconds) + " · matches " + result.matched.map(p => p.name + " (" + fmtDelay(p.delaySeconds) + ")").join(", ")) +
+      (name && !chat ? " · This chat isn't in the chat list, so DM and group conditions can't tell what kind it is." : "") +
+      (editing ? " · Includes the unsaved policy you're editing." : "");
+  } catch (error) {
+    if (seq !== trySeq) return;
+    // While editing, the draft is usually just unfinished; that isn't a failure.
+    $("tryResult").className = "result " + (editing ? "muted" : "fail");
+    $("tryResult").textContent = (editing ? "Finish the policy to try it: " : "") + error.message;
+  }
 }
 
 let refreshing = false;
@@ -211,16 +606,38 @@ $("interval").onchange = () => act($("interval"), async () => {
   await api("/api/config/poll-interval", "PUT", { pollIntervalMs: Math.round(Number($("interval").value) * 1000) });
   return "Poll interval saved; applies from the next poll.";
 });
+// With everything shown, a click shows only that category; after that, clicks add or
+// remove categories, and removing the last one shows everything again.
 document.querySelectorAll("[data-filter]").forEach(button => button.onclick = () => {
-  filter = button.dataset.filter;
-  document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b === button));
+  const category = button.dataset.filter;
+  if (filters.size === CATEGORIES.length) filters = new Set([category]);
+  else if (!filters.has(category)) filters.add(category);
+  else { filters.delete(category); if (!filters.size) filters = new Set(CATEGORIES); }
+  document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", filters.has(b.dataset.filter)));
   renderEvents();
 });
 $("search").oninput = renderEvents;
+$("addPolicy").onclick = () => startEdit(-1);
+$("tryChat").oninput = scheduleTry;
+$("tryText").oninput = scheduleTry;
+$("tryMention").onchange = scheduleTry;
+$("reloadChats").onclick = reloadClicked;
+function showTab() {
+  const tab = location.hash === "#setup" ? "setup" : "main";
+  document.querySelectorAll("[data-page]").forEach(page => { page.hidden = page.dataset.page !== tab; });
+  document.querySelectorAll("[data-tab]").forEach(link => link.classList.toggle("active", link.dataset.tab === tab));
+  $("pageTitle").textContent = tab === "setup" ? "Setup" : "Main";
+}
+window.addEventListener("hashchange", showTab);
+showTab();
+window.addEventListener("beforeunload", event => { if (editing) event.preventDefault(); });
 $("loginForm").onsubmit = () => { token = $("tokenInput").value.trim(); try { localStorage.guiToken = token; } catch {} refresh(); };
 
 refresh();
+loadPolicies();
+loadChats().catch(() => {});
 setInterval(refresh, 5000);
+setInterval(renderPoll, 1000);
 </script>
 </body>
 </html>

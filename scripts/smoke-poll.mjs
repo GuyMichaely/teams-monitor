@@ -6,6 +6,8 @@ import { DATA_DIR } from '../src/local-paths.mjs';
 import { pollOnce, run } from '../src/orchestrator.mjs';
 import { loadState, readEvents } from '../src/state.mjs';
 import { createPoll, readPoll } from '../src/poll-status.mjs';
+import { cancelOrphanedAlerts, cancelPendingAlerts, PENDING_ALERTS_FILE } from '../src/delayed-alerts.mjs';
+import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from '../src/chat-list.mjs';
 
 const config = { pollIntervalMs: 1000, alerts: { transport: 'fcm', mentionNames: ['Guy Michaely', 'Guy'] } };
 const startedAt = new Date(Date.now() - 60_000).toISOString();
@@ -35,7 +37,7 @@ const chats = {
     { id: 'p1', author: 'Dana', time: at(-900), text: 'standup moved' },
     { id: 'p2', author: 'Dana', time: at(-800), text: '@Guy Michaely please fail review', mentions: ['Guy Michaely'] },
   ] },
-  Broken: { threadId: GROUP, fail: true },
+  Broken: { threadId: '19:broken@thread.v2', fail: true },
 };
 const { io, marked } = fakeTeams(chats);
 const state = await loadState();
@@ -51,11 +53,12 @@ const events = readEvents();
 const messages = events.filter(e => e.kind === 'message');
 assert.equal(messages.length, 4);
 const byText = Object.fromEntries(messages.map(e => [e.text, e]));
-assert.deepEqual(byText['quick question'].reasons, ['dm']);
+assert.deepEqual(byText['quick question'].policies, ['Direct messages']);
 assert.equal(byText['quick question'].alert.delivered, 'fcm');
-assert.deepEqual(byText['my own reply'].reasons, []);
+assert.deepEqual(byText['my own reply'].policies, []);
 assert.equal(byText['my own reply'].alert, undefined);
-assert.deepEqual(byText['standup moved'].reasons, []);
+assert.deepEqual(byText['standup moved'].policies, []);
+assert.deepEqual(byText['@Guy Michaely please fail review'].policies, ['Mentions of me', 'My name']);
 assert.equal(byText['@Guy Michaely please fail review'].alert.delivered, null);
 assert(events.some(e => e.kind === 'error' && e.chat === 'Broken' && /CDP closed/.test(e.error)));
 assert(!messages.some(e => e.text === 'from before startup'), 'backlog from before startup is not replayed');
@@ -88,4 +91,74 @@ assert.equal(loopEvents[0].kind, 'stopped');
 assert(!existsSync(join(DATA_DIR, 'heartbeat.json')), 'own heartbeat removed on exit');
 assert.equal((await readPoll()).status, 'completed');
 
-console.log('Poll loop: DM/mention alerts, self/backlog skipping, dedupe across reloads, error logging, mark-read, outage dedupe and stop passed.');
+// A single failed poll (Teams stalling for a moment) is still logged, then its recovery.
+let blipCalls = 0;
+const ZOE = '19:zoe@thread.v2';
+const blip = { ...io, chatList: async () => [{ name: 'Zoe Group', threadId: ZOE }, { name: 'Alex Smith', threadId: DM }, { name: 'Guy Michaely (You)', threadId: '48:notes' }], unread: async () => { blipCalls++; if (blipCalls === 1) throw Error('Teams blinked'); return []; } };
+const stopBlip = setInterval(() => { if (blipCalls >= 3) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
+await run({ io: blip, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopBlip));
+const blipStart = readEvents().findIndex(e => e.kind === 'started');
+const blipEvents = readEvents().slice(0, blipStart);
+assert.equal(blipEvents.filter(e => e.kind === 'error' && /Teams blinked/.test(e.error)).length, 1, JSON.stringify(blipEvents));
+assert.equal(blipEvents.filter(e => e.kind === 'recovered').length, 1, JSON.stringify(blipEvents));
+
+// With no chat list yet, the first run loads it from Teams in Teams' order; the self-chat is left out.
+assert.deepEqual(readChatList().chats.map(c => [c.name, c.kind]), [['Zoe Group', 'group'], ['Alex Smith', 'dm']]);
+assert(blipEvents.some(e => e.kind === 'chats_loaded' && e.count === 2));
+assert(!chatListRequested(), 'the request is cleared once loaded');
+// Chats seen unread while polling move to the top (new ones are added), as in Teams.
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.deepEqual(readChatList().chats.map(c => c.name), ['Alex Smith', 'Project X', 'Broken', 'Zoe Group']);
+
+// Cancelling a reload (the dashboard deletes the request) stops the load and keeps the old list.
+const listBefore = JSON.stringify(readChatList());
+requestChatList();
+let sawCancel = false;
+const cancelling = { ...io, unread: async () => [], chatList: async cancelled => {
+  assert.equal(cancelled(), false);
+  clearChatListRequest();
+  sawCancel = cancelled();
+  throw Object.assign(Error('Chat list reload cancelled'), { cancelled: true });
+} };
+const stopCancel = setInterval(() => { if (sawCancel) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
+await run({ io: cancelling, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopCancel));
+assert.equal(sawCancel, true);
+assert.equal(readEvents()[1].kind, 'chats_cancelled', JSON.stringify(readEvents().slice(0, 3)));
+assert(!readEvents().slice(0, 3).some(e => e.kind === 'error'), 'a cancel is not an error');
+assert.equal(JSON.stringify(readChatList()), listBefore, 'old list kept');
+
+// Delayed alerts: the message is logged as waiting, then the alert is sent when due.
+const delayed = { ...config, alerts: { ...config.alerts, policies: [
+  { id: 'soon', name: 'Project X later', delaySeconds: 1, when: { type: 'chats', chats: [{ id: GROUP, name: 'Project X' }] } },
+  { id: 'much-later', name: 'Everything much later', delaySeconds: 600, when: { type: 'any' } },
+] } };
+delivered.length = 0;
+chats['Project X'].messages.push({ id: 'p4', author: 'Dana', time: at(0), text: 'release notes are up' });
+await pollOnce({ config: delayed, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+const waiting = readEvents().find(e => e.kind === 'message' && e.text === 'release notes are up');
+assert.deepEqual(waiting.policies, ['Project X later', 'Everything much later']);
+assert.equal(waiting.alert.scheduled, true);
+assert.equal(waiting.alert.delaySeconds, 1, 'shortest delay wins');
+assert.equal(delivered.length, 0, 'not sent before it is due');
+assert(existsSync(PENDING_ALERTS_FILE));
+await new Promise(resolve => setTimeout(resolve, 1400));
+assert.deepEqual(delivered.map(a => a.text), ['release notes are up']);
+const sent = readEvents().find(e => e.kind === 'alert');
+assert.equal(sent.alert.delivered, 'fcm');
+assert.deepEqual(sent.policies, ['Project X later', 'Everything much later']);
+
+// Stopping the monitor cancels alerts that aren't due yet, and logs each one.
+chats['Alex Smith'].messages.push({ id: 'a4', author: 'Alex Smith', time: at(0), text: 'whenever you get a chance' });
+await pollOnce({ config: delayed, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.equal(await cancelPendingAlerts('Monitor stopped before the alert was due'), 1);
+const cancelled = readEvents().find(e => e.kind === 'alert_cancelled');
+assert.equal(cancelled.text, 'whenever you get a chance');
+assert.match(cancelled.reason, /Monitor stopped/);
+assert(!existsSync(PENDING_ALERTS_FILE));
+// A killed monitor leaves its pending file behind; the next start logs those as cancelled, never sends them.
+writeFileSync(PENDING_ALERTS_FILE, JSON.stringify([{ id: 'k', chat: 'Alex Smith', author: 'Alex Smith', text: 'left behind', sendAt: at(60_000) }]));
+assert.equal(cancelOrphanedAlerts('Monitor stopped before the alert was due'), 1);
+assert.equal(readEvents().find(e => e.kind === 'alert_cancelled').text, 'left behind');
+assert.equal(delivered.length, 1);
+
+console.log('Poll loop: DM/mention alerts, self/backlog skipping, dedupe across reloads, error logging, mark-read, outage dedupe, single-poll failure logging, chat list loading in Teams order and cancelling, delayed and cancelled alerts and stop passed.');

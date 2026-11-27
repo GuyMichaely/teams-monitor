@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { DATA_DIR } from '../src/local-paths.mjs';
 import { supervisorStatus } from '../src/supervisor-status.mjs';
 import { startGui } from '../src/gui-server.mjs';
-import { DASHBOARD_PAGE } from '../src/dashboard-page.mjs';
 
 const directory = join(DATA_DIR, 'supervisor');
 await mkdir(directory);
@@ -44,9 +43,5 @@ try {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal((await response.json()).state, 'unavailable');
-  assert(DASHBOARD_PAGE.includes('id="supervisor"'));
-  // The overview the dashboard polls every 5s carries the live supervisor status.
-  const overview = await (await fetch(url.replace('/api/supervisor/status', '/api/overview'), { headers: { Authorization: 'Bearer smoke-token' } })).json();
-  assert.equal(overview.supervisor.state, 'unavailable');
-  console.log('Supervisor status: live identity, stale/offline/unmanaged/blocked/corrupt states, token privacy, authenticated API and overview wiring passed.');
+  console.log('Supervisor status: live identity, stale/offline/unmanaged/blocked/corrupt states, token privacy and authenticated API passed.');
 } finally { await close(); }
