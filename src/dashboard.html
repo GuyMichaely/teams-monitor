@@ -59,21 +59,34 @@
   .policies { list-style: none; margin: 8px 0 0; padding: 0; }
   .policy { border-top: 1px solid var(--line); padding: 9px 2px; }
   .policy:first-child { border-top: 0; }
-  .policy.off strong, .policy.off .when { opacity: .5; }
+  .policy.off strong, .policy.off .code-ro { opacity: .5; }
   .policy-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .policy-head .spacer { flex: 1; }
   .policy-head .actions { display: flex; gap: 8px; margin-left: auto; }
-  .when { margin-top: 3px; }
   .policy.editing { background: #191d23; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 6px 0; }
-  .cond { margin-top: 6px; }
-  .cond-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .cond-head input[type=text] { min-width: 180px; flex: 1; }
-  .cond .children { margin-left: 14px; padding-left: 10px; border-left: 2px solid #2f4a63; }
-  .cond .children > button { margin-top: 6px; }
   button.icon { padding: 1px 8px; color: var(--muted); }
-  .picker { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; flex: 1; }
-  .chip.pick { margin-left: 0; color: var(--text); padding-right: 2px; }
-  .chip.pick button { border: 0; background: none; padding: 0 5px; color: var(--muted); }
+  /* Condition editor: the textarea's text is transparent over a highlighted copy. */
+  .code { font: 13px/1.5 Consolas, "Cascadia Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; margin: 0; }
+  .code-editor { position: relative; }
+  .code-view, .code-input { padding: 7px 9px; border: 1px solid #3a424e; border-radius: 6px; min-height: 36px; }
+  .code-view { background: #12151a; color: var(--text); }
+  .code-input { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--text); }
+  .code-input::placeholder { color: #5d6573; }
+  .code-input:focus { outline: none; border-color: #2c6a98; }
+  .code-ro { color: var(--muted); margin-top: 4px; font-size: 12.5px; }
+  .t-kw { color: #c792ea; } .t-fn { color: #82aaff; } .t-name { color: #f2c27b; } .t-ref { color: #7fd1b9; } .t-str { color: #c3e88d; }
+  .t-op { color: #89ddff; } .t-comment { color: #6b7280; font-style: italic; } .t-bad { color: #f07178; }
+  .t-err { text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
+  .code-ro .t-kw, .code-ro .t-fn, .code-ro .t-name, .code-ro .t-ref, .code-ro .t-str, .code-ro .t-op { opacity: .85; }
+  .code-status { font-size: 12px; margin-top: 4px; } .code-status .warn { color: var(--warn); }
+  .completions { position: absolute; z-index: 5; list-style: none; margin: 0; padding: 4px 0; min-width: 220px; max-width: min(460px, 100%); max-height: 260px; overflow-y: auto;
+    background: #1b1f26; border: 1px solid #3a424e; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+  .completions li { display: flex; gap: 12px; justify-content: space-between; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+  .completions li.selected { background: #1f4f73; }
+  .completions b { color: var(--accent); font-weight: 700; } .completions li.selected b { color: #fff; }
+  .c-label { overflow: hidden; text-overflow: ellipsis; } .c-detail { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  details.syntax { margin-top: 6px; font-size: 12px; } details.syntax ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+  details.syntax code { color: var(--text); font-family: Consolas, ui-monospace, monospace; }
   .chip.policy-chip { background: #3b2f12; color: var(--warn); }
   details.try { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
   details summary { cursor: pointer; color: var(--muted); }
@@ -144,7 +157,7 @@
       <div class="row">
         <input id="tryChat" list="chatOptions" placeholder="Chat">
         <input id="tryText" placeholder="Message text" style="flex:1;min-width:180px">
-        <label class="hint"><input type="checkbox" id="tryMention"> mentions me</label>
+        <input id="tryMentions" placeholder="Mentions, e.g. me, Dana Cohen" style="min-width:200px">
       </div>
       <div class="result" id="tryResult"></div>
     </details>
@@ -196,7 +209,7 @@ let token = "";
 try { token = localStorage.guiToken || ""; } catch {}
 const CATEGORIES = ["alerts", "errors", "log"];
 let filters = new Set(CATEGORIES), events = [], overviewData = null, lastCompletedAt = null;
-let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], loadedAt: null }, focusPicker = null;
+let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], people: [], loadedAt: null };
 
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const when = iso => {
@@ -306,13 +319,13 @@ function renderEvents() {
 
 // ---- alert policies ----------------------------------------------------------
 
-const TYPE_LABELS = { and: "All of (AND)", or: "Any of (OR)", xor: "Exactly one of (XOR)", not: "Not",
-  any: "Any message", dm: "Chat is a DM", group: "Chat is a group chat", chats: "Chat is one of…",
-  mentionsMe: "Mentions me", contains: "Contains word or phrase", regex: "Matches regex" };
-const TYPE_GROUPS = [["Combine", ["and", "or", "xor", "not"]], ["Chat", ["any", "dm", "group", "chats"]], ["Text", ["mentionsMe", "contains", "regex"]]];
-const isGroup = type => ["and", "or", "xor", "not"].includes(type);
 const newId = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const POLICY_HINT = "A message alerts when any enabled policy matches it: once, after the shortest delay among those policies. Your own messages never alert.";
+const PLACEHOLDER = 'e.g. chat("Release Team") and not contains("no action needed")';
+
+// The condition language is shared with the server (src/policy-lang.mjs).
+let lang = null;
+const langReady = import("/policy-lang.mjs").then(module => { lang = module; });
 
 function fmtDelay(seconds) {
   if (!seconds) return "immediately";
@@ -320,91 +333,191 @@ function fmtDelay(seconds) {
   return "after " + [h && h + "h", m && m + "m", s && s + "s"].filter(Boolean).join(" ");
 }
 
-function describe(node, nested) {
-  const join = word => {
-    const text = node.of.map(child => describe(child, true)).join(" " + word + " ");
-    return nested && node.of.length > 1 ? "(" + text + ")" : text;
-  };
-  switch (node.type) {
-    case "and": return join("and");
-    case "or": return join("or");
-    case "xor": return "exactly one of (" + node.of.map(child => describe(child, false)).join("; ") + ")";
-    case "not": return "not " + (node.of[0] ? describe(node.of[0], true) : "…");
-    case "any": return "any message";
-    case "dm": return "in a DM";
-    case "group": return "in a group chat";
-    case "chats": return node.chats.length ? "in " + node.chats.map(chat => chat.name).join(" or ") : "in (no chats picked)";
-    case "mentionsMe": return "mentions me";
-    case "contains": return "contains “" + (node.value || "…") + "”";
-    case "regex": return "matches /" + (node.value || "…") + "/";
-    default: return node.type;
-  }
-}
-
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (key === "class") node.className = value;
-    else if (key.startsWith("on") || key === "checked" || key === "value" || key === "disabled") node[key] = value;
+    else if (key.startsWith("on") || key === "checked" || key === "value" || key === "disabled" || key === "hidden") node[key] = value;
     else if (value !== undefined && value !== null && value !== false) node.setAttribute(key, value === true ? "" : value);
   }
   for (const child of children.flat()) if (child != null && child !== false) node.append(child.nodeType ? child : String(child));
   return node;
 }
 
-// Changing a condition's type keeps what still fits: a leaf turned into a group becomes its first child.
-function setType(node, type) {
-  const old = { ...node };
-  for (const key of Object.keys(node)) delete node[key];
-  node.type = type;
-  if (isGroup(type)) node.of = isGroup(old.type) ? (type === "not" ? old.of.slice(0, 1) : old.of) : [old];
-  else if (type === "chats") node.chats = old.type === "chats" ? old.chats : [];
-  else if (type === "contains" || type === "regex") node.value = old.value || "";
-}
-
-function chatPicker(node) {
-  const input = el("input", { type: "text", list: "chatOptions", placeholder: "Add a chat…", style: "min-width:160px" });
-  input.onchange = () => {
-    const name = input.value.trim();
-    if (!name) return;
-    const found = chatList.chats.find(chat => chat.name === name);
-    // A name not in the list still works, matched by name instead of Teams' chat ID.
-    node.chats.push(found ? { id: found.id, name: found.name } : { name });
-    focusPicker = node;
-    renderPolicies();
-  };
-  if (focusPicker === node) setTimeout(() => input.focus());
-  return el("span", { class: "picker" },
-    node.chats.map((chat, index) => el("span", { class: "chip pick", title: chat.id || "Matched by name" }, chat.name + (chat.id ? "" : " (by name)"),
-      el("button", { type: "button", title: "Remove", onclick: () => { node.chats.splice(index, 1); renderPolicies(); } }, "×"))),
-    input);
-}
-
-function conditionEditor(node, onRemove) {
-  const select = el("select", {}, TYPE_GROUPS.map(([label, types]) => el("optgroup", { label }, types.map(type => el("option", { value: type }, TYPE_LABELS[type])))));
-  select.value = node.type;
-  select.onchange = () => { setType(node, select.value); renderPolicies(); };
-  const head = el("div", { class: "cond-head" }, select);
-  if (node.type === "contains" || node.type === "regex")
-    head.append(el("input", { type: "text", value: node.value || "", placeholder: node.type === "regex" ? "Pattern, e.g. deploy(ed|ment)" : "Word or phrase",
-      oninput: event => { node.value = event.target.value; updateSummary(); } }));
-  if (node.type === "chats") head.append(chatPicker(node));
-  if (onRemove) head.append(el("button", { type: "button", class: "icon", title: "Remove this condition", onclick: onRemove }, "×"));
-  const box = el("div", { class: "cond" }, head);
-  if (isGroup(node.type)) {
-    const children = el("div", { class: "children" });
-    node.of.forEach((child, index) => children.append(conditionEditor(child, () => { node.of.splice(index, 1); renderPolicies(); })));
-    if (node.type !== "not" || !node.of.length)
-      children.append(el("button", { type: "button", onclick: () => { node.of.push({ type: "contains", value: "" }); renderPolicies(); } }, "+ Condition"));
-    box.append(children);
+// Highlighted copy of a condition: one span per run of characters with the same
+// token class. error underlines its range; caret drops a marker used to place
+// the completion menu.
+function highlightHtml(text, error = null, caret = -1) {
+  const classes = new Array(text.length).fill("");
+  for (const token of lang.classify(text)) for (let i = token.start; i < token.end; i++) classes[i] = "t-" + token.cls;
+  if (error) for (let i = error.start; i < Math.min(error.end, text.length); i++) classes[i] += " t-err";
+  let html = "", run = "", runClass = null;
+  const flush = () => { if (run) html += '<span class="' + runClass + '">' + escapeHtml(run) + "</span>"; run = ""; };
+  for (let i = 0; i <= text.length; i++) {
+    if (i === caret) { flush(); html += '<span class="caret-mark"></span>'; }
+    if (i === text.length) break;
+    if (classes[i] !== runClass) { flush(); runClass = classes[i]; }
+    run += text[i];
   }
-  return box;
+  flush();
+  // An error at the very end (e.g. a missing ")") gets a visible underlined gap.
+  if (error && error.start >= text.length) html += '<span class="t-err"> </span>';
+  return html + "\n";
 }
 
-function updateSummary() {
-  const summary = $("policySummary");
-  if (summary && editing) summary.textContent = "Reads as: alert when " + describe(editing.draft.when, false) + ", " + fmtDelay(editing.draft.delaySeconds) + ".";
-  scheduleTry();
+// Chat names that are not in the chat list, or that several chats share, still work
+// (matched by name), but deserve a warning.
+function chatWarnings(names, bindings = {}) {
+  const warnings = [];
+  for (const name of new Set(names)) {
+    const found = chatList.chats.filter(chat => lang.normalize(chat.name) === lang.normalize(name));
+    if (!found.length && !bindings[name]) warnings.push("“" + name + "” isn't in your chat list; it matches a chat with exactly that name.");
+    if (found.length > 1 && !found.some(chat => chat.id === bindings[name])) warnings.push(found.length + " chats are named “" + name + "”; this matches all of them.");
+  }
+  return warnings;
+}
+
+function completionItems(context) {
+  const ranked = (entries, query, accept = () => true) => entries
+    .map((entry, order) => ({ ...entry, order, match: lang.fuzzyMatch(query, entry.label) }))
+    .filter(entry => entry.match && accept(entry))
+    .sort((a, b) => b.match.score - a.match.score || a.order - b.order)
+    .slice(0, 10);
+  const me = { label: "me", detail: "You", insert: "me" };
+  if (context.kind === "name") {
+    // Identifiers complete from their first letter, so typing "and" or "or" stays quiet.
+    const startsRight = entry => !context.query || entry.label[0].toLowerCase() === context.query[0].toLowerCase();
+    if (context.call === "mentions") return ranked([me], context.query, startsRight);
+    return ranked([
+      ...Object.entries(lang.FUNCTIONS).map(([name, fn]) => ({ label: name, detail: fn.signature, fn: name })),
+      ...Object.entries(lang.NAMES).map(([name, doc]) => ({ label: name, detail: doc, insert: name })),
+    ], context.query, startsRight);
+  }
+  if (context.call === "chat")
+    return ranked(chatList.chats.map(chat => ({ label: chat.name, detail: KIND_LABELS[chat.kind] || "", value: chat.name })), context.query);
+  if (context.call === "mentions")
+    return ranked([...(context.kind === "arg" ? [me] : []), ...(chatList.people || []).map(name => ({ label: name, detail: "", value: name }))], context.query);
+  return [];
+}
+
+// A textarea over a highlighted <pre> of the same text. Tab accepts a completion:
+// function names, then chats (fuzzy, in Teams' order) inside chat("…") and people
+// inside mentions(…). Ctrl+Space opens the list.
+function conditionEditor(draft, onChange) {
+  const view = el("pre", { class: "code code-view", "aria-hidden": "true" });
+  const input = el("textarea", { class: "code code-input", spellcheck: "false", autocapitalize: "off", autocomplete: "off", "aria-label": "Condition", placeholder: PLACEHOLDER });
+  input.value = draft.when;
+  const menu = el("ul", { class: "completions", hidden: true });
+  const status = el("div", { class: "code-status" });
+  const box = el("div", { class: "code-editor" }, view, input, menu);
+  let items = [], selected = 0, context = null, showErrors = !!draft.when, errorTimer = null, quiet = false;
+
+  function paint() {
+    const text = input.value;
+    let error = null, warnings = [];
+    try { warnings = chatWarnings(lang.compile(text).chats, draft.chats); } catch (e) { error = e; }
+    view.innerHTML = highlightHtml(text, showErrors ? error : null, menu.hidden ? -1 : input.selectionStart);
+    // Nothing to report while a suggestion is still being picked.
+    status.replaceChildren(...(showErrors && error ? [el("div", { class: "fail" }, "Line " + error.line + ", col " + error.col + ": " + error.message)] : []),
+      ...(menu.hidden ? warnings : []).map(text => el("div", { class: "warn" }, text)));
+  }
+  function place() {
+    const mark = view.querySelector(".caret-mark");
+    if (!mark) return;
+    const at = mark.getBoundingClientRect(), base = box.getBoundingClientRect();
+    menu.style.top = (at.bottom - base.top + 2) + "px";
+    menu.style.left = Math.max(0, Math.min(at.left - base.left, box.clientWidth - menu.offsetWidth)) + "px";
+  }
+  function renderMenu() {
+    menu.replaceChildren(...items.map((item, index) => {
+      const label = el("span", { class: "c-label" });
+      [...item.label].forEach((ch, i) => label.append(item.match.indexes.includes(i) ? el("b", {}, ch) : ch));
+      return el("li", { class: index === selected ? "selected" : "", onmousedown: event => { event.preventDefault(); accept(item); } },
+        label, item.detail ? el("span", { class: "c-detail" }, item.detail) : null);
+    }));
+    menu.children[selected]?.scrollIntoView({ block: "nearest" });
+  }
+  function open(force = false) {
+    // Ctrl+Space with nothing to complete offers every function and name at the caret.
+    context = lang.completionContext(input.value, input.selectionStart)
+      || (force ? { kind: "name", from: input.selectionStart, to: input.selectionStart, query: "", call: null } : null);
+    items = context && (force || context.kind !== "name" || context.query) ? completionItems(context) : [];
+    selected = 0;
+    menu.hidden = !items.length;
+    paint();
+    if (items.length) { renderMenu(); place(); }
+  }
+  function close() { if (!menu.hidden) { menu.hidden = true; paint(); } }
+  function replace(from, to, text, caret = text.length) {
+    quiet = true;
+    input.focus();
+    input.setSelectionRange(from, to);
+    // insertText keeps the browser's undo history; setRangeText is the fallback.
+    if (!document.execCommand("insertText", false, text)) input.setRangeText(text, from, to, "end");
+    input.setSelectionRange(from + caret, from + caret);
+    quiet = false;
+    changed();
+  }
+  function accept(item) {
+    const { from, to } = context, text = input.value;
+    if (item.fn) {
+      if (text[to] === "(") return replace(from, to, item.fn), close();
+      // chat("") and mentions() open their pickers straight away.
+      const body = item.fn === "mentions" ? "mentions()" : item.fn + '("")';
+      replace(from, to, body, item.fn === "mentions" ? body.length - 1 : body.length - 2);
+      return item.fn === "chat" || item.fn === "mentions" ? open(true) : close();
+    }
+    replace(from, to, item.insert ?? lang.quote(item.value));
+    close();
+  }
+  function changed() {
+    draft.when = input.value;
+    onChange();
+    // Errors wait for a pause in typing; a half-typed condition is not a mistake yet.
+    clearTimeout(errorTimer);
+    errorTimer = setTimeout(() => { showErrors = true; paint(); }, 600);
+    if (showErrors && !input.value) showErrors = false;
+  }
+  // Typing a closing ) or quote that is already there steps over it, as in code editors.
+  input.addEventListener("beforeinput", event => {
+    const caret = input.selectionStart;
+    if (quiet || event.inputType !== "insertText" || caret !== input.selectionEnd) return;
+    if ([")", '"', "'"].includes(event.data) && input.value[caret] === event.data) {
+      event.preventDefault();
+      input.setSelectionRange(caret + 1, caret + 1);
+      close();
+    }
+  });
+  input.addEventListener("input", () => { if (quiet) return; changed(); open(); });
+  input.addEventListener("keydown", event => {
+    if (event.key === " " && event.ctrlKey) { event.preventDefault(); return open(true); }
+    if (menu.hidden) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      selected = (selected + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      renderMenu();
+    } else if (event.key === "Tab" && !event.shiftKey) { event.preventDefault(); accept(items[selected]); }
+    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
+  });
+  // Moving the caret elsewhere closes or updates the list.
+  const caretMoved = () => { if (!menu.hidden) open(); };
+  input.addEventListener("click", caretMoved);
+  input.addEventListener("keyup", event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) caretMoved(); });
+  input.addEventListener("blur", () => setTimeout(close, 100));
+  paint();
+  return el("div", {}, box, status);
+}
+
+function syntaxHelp() {
+  const code = text => el("code", {}, text);
+  return el("details", { class: "syntax" }, el("summary", {}, "Condition syntax"),
+    el("ul", {},
+      ...Object.entries(lang.FUNCTIONS).map(([, fn]) => el("li", {}, code(fn.signature), " · " + fn.doc)),
+      ...Object.entries(lang.NAMES).filter(([name]) => name !== "False").map(([name, doc]) => el("li", {}, code(name), " · " + doc)),
+      el("li", {}, code("and  or  not"), " (also ", code("&&  ||  !"), "), ", code("== != ^ | &"), ", parentheses; ", code("#"), " starts a comment"),
+      el("li", {}, "Precedence is Python's, lowest first: or, and, not, == and != (chained, as in Python), |, ^, &. ", code("!"), " binds tightest."),
+      el("li", {}, "Strings use \"…\" or '…'; ", code('r"…"'), " keeps backslashes as written, handy for regex."),
+      el("li", {}, "Tab accepts a suggestion; Ctrl+Space shows suggestions. Inside ", code('chat("…")'), ", type any part of a chat's name.")));
 }
 
 function policyEditor() {
@@ -413,11 +526,11 @@ function policyEditor() {
     el("div", { class: "row", style: "margin-top:0" },
       el("label", { class: "hint" }, "Name ", el("input", { type: "text", value: draft.name, placeholder: "e.g. Release chatter", oninput: event => { draft.name = event.target.value; scheduleTry(); } })),
       el("label", { class: "hint" }, "Delay ", el("input", { type: "number", min: 0, max: maxDelay, value: String(draft.delaySeconds), style: "width:90px",
-        oninput: event => { draft.delaySeconds = event.target.value === "" ? 0 : Number(event.target.value); updateSummary(); } }), " s"),
+        oninput: event => { draft.delaySeconds = event.target.value === "" ? 0 : Number(event.target.value); scheduleTry(); } }), " s"),
       el("label", { class: "hint" }, el("input", { type: "checkbox", checked: draft.enabled !== false, onchange: event => { draft.enabled = event.target.checked; scheduleTry(); } }), " Enabled")),
-    el("div", { style: "margin-top:4px" }),
-    conditionEditor(draft.when, null),
-    el("div", { class: "hint when", id: "policySummary" }),
+    el("div", { class: "hint", style: "margin:8px 0 4px" }, "Condition"),
+    conditionEditor(draft, scheduleTry),
+    syntaxHelp(),
     el("div", { class: "row" },
       el("button", { class: "primary", onclick: saveEdit }, "Save"),
       el("button", { onclick: () => { editing = null; renderPolicies(); } }, "Cancel"),
@@ -429,8 +542,9 @@ function renderPolicies() {
   list.replaceChildren();
   policies.forEach((policy, index) => {
     if (editing?.index === index) return list.append(policyEditor());
-    // The condition shows as a tooltip; Edit shows it in full.
-    list.append(el("li", { class: "policy" + (policy.enabled === false ? " off" : ""), title: "Alerts when " + describe(policy.when, false) },
+    const code = el("pre", { class: "code code-ro" });
+    code.innerHTML = highlightHtml(policy.when);
+    list.append(el("li", { class: "policy" + (policy.enabled === false ? " off" : "") },
       el("div", { class: "policy-head" },
         el("label", { title: "Enabled" }, el("input", { type: "checkbox", checked: policy.enabled !== false, disabled: !!editing,
           onchange: event => toggleEnabled(index, event.target.checked) }), " ", el("strong", {}, policy.name)),
@@ -438,20 +552,20 @@ function renderPolicies() {
         el("span", { class: "spacer" }),
         el("span", { class: "actions" },
           el("button", { onclick: () => startEdit(index), disabled: !!editing }, "Edit"),
-          el("button", { onclick: () => removePolicy(index), disabled: !!editing }, "Delete")))));
+          el("button", { onclick: () => removePolicy(index), disabled: !!editing }, "Delete"))),
+      code));
   });
   if (editing?.index === -1) list.append(policyEditor());
   if (!list.children.length) list.append(el("li", { class: "empty" }, "No policies: nothing alerts."));
   $("addPolicy").disabled = !!editing;
   $("policyHint").textContent = POLICY_HINT + (usingDefaults ? " These are the built-in defaults until you save a change." : "");
-  updateSummary();
   scheduleTry();
-  focusPicker = null;
+  if (editing) setTimeout(() => document.querySelector(".policy.editing .code-input")?.focus());
 }
 
 function startEdit(index) {
   editing = index < 0
-    ? { index: -1, draft: { id: newId(), name: "", enabled: true, delaySeconds: 0, when: { type: "contains", value: "" } } }
+    ? { index: -1, draft: { id: newId(), name: "", enabled: true, delaySeconds: 0, when: "" } }
     : { index, draft: structuredClone(policies[index]) };
   renderPolicies();
 }
@@ -485,6 +599,7 @@ async function removePolicy(index) {
 
 async function loadPolicies() {
   try {
+    await langReady;
     const result = await api("/api/policies");
     policies = result.policies; usingDefaults = result.usingDefaults; maxDelay = result.maxDelaySeconds;
     renderPolicies();
@@ -551,14 +666,14 @@ async function tryMessage() {
   const draft = editing && { ...editing.draft, name: editing.draft.name.trim() || "Unsaved policy" };
   const list = !editing ? policies : editing.index < 0 ? [...policies, draft] : policies.map((p, i) => i === editing.index ? draft : p);
   const seq = ++trySeq;
-  if (!name && !$("tryText").value.trim() && !$("tryMention").checked) {
+  if (!name && !$("tryText").value.trim() && !$("tryMentions").value.trim()) {
     $("tryResult").className = "result muted";
     $("tryResult").textContent = "Pick a chat or type a message to see which policies it matches.";
     return;
   }
   try {
     const result = await api("/api/policies/try", "POST", { policies: list,
-      sample: { chatId: chat?.id || null, chatName: name, text: $("tryText").value, mentionsMe: $("tryMention").checked } });
+      sample: { chatId: chat?.id || null, chatName: name, text: $("tryText").value, mentions: $("tryMentions").value } });
     if (seq !== trySeq) return; // a newer edit already asked
     $("tryResult").className = "result " + (result.delaySeconds === null ? "muted" : "ok");
     $("tryResult").textContent = (result.delaySeconds === null ? "No alert: no enabled policy matches." :
@@ -620,7 +735,7 @@ $("search").oninput = renderEvents;
 $("addPolicy").onclick = () => startEdit(-1);
 $("tryChat").oninput = scheduleTry;
 $("tryText").oninput = scheduleTry;
-$("tryMention").onchange = scheduleTry;
+$("tryMentions").oninput = scheduleTry;
 $("reloadChats").onclick = reloadClicked;
 function showTab() {
   const tab = location.hash === "#setup" ? "setup" : "main";

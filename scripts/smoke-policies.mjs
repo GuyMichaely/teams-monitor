@@ -1,6 +1,7 @@
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
-import { DEFAULT_POLICIES, evaluate, matchPolicies, messageFacts, validatePolicies } from '../src/policies.mjs';
+import { bindChats, DEFAULT_POLICIES, matchPolicies, messageFacts, upgradeOldConditions, validatePolicies, withCurrentChatNames } from '../src/policies.mjs';
+import { compile, completionContext, evaluate, fuzzyMatch, renameChats } from '../src/policy-lang.mjs';
 
 const me = ['Guy Michaely', 'Guy'];
 const DM = '19:a_b@unq.gbl.spaces', GROUP = '19:x@thread.v2', RELEASE = '19:release@thread.v2';
@@ -20,49 +21,105 @@ assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Dan
 for (const text of ['ask guy about it', 'GUY, ping', '(guy)']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), ['My name'], text);
 for (const text of ['hey guys', 'Guyana trip', 'the guyline']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), [], text);
 
-// Operators.
-const f = facts('Release Team', RELEASE, 'Dana', 'deployment finished, no action needed');
-const t = { type: 'any' }, no = { type: 'dm' };
-assert.equal(evaluate({ type: 'and', of: [t, t] }, f), true);
-assert.equal(evaluate({ type: 'and', of: [t, no] }, f), false);
-assert.equal(evaluate({ type: 'or', of: [no, t] }, f), true);
-assert.equal(evaluate({ type: 'not', of: [no] }, f), true);
-assert.equal(evaluate({ type: 'xor', of: [t, no] }, f), true);
-assert.equal(evaluate({ type: 'xor', of: [t, t] }, f), false);
-assert.equal(evaluate({ type: 'xor', of: [t, t, t] }, f), false, 'xor means exactly one, also for three');
-assert.equal(evaluate({ type: 'group' }, f), true);
-// Chats match by Teams ID, so a renamed group chat still matches; name only when the ID is missing.
-assert.equal(evaluate({ type: 'chats', chats: [{ id: RELEASE, name: 'Old name' }] }, f), true);
-assert.equal(evaluate({ type: 'chats', chats: [{ id: GROUP, name: 'Release Team' }] }, f), false);
-assert.equal(evaluate({ type: 'chats', chats: [{ name: 'release team' }] }, f), true);
-assert.equal(evaluate({ type: 'contains', value: 'no action' }, f), true);
-assert.equal(evaluate({ type: 'contains', value: 'deploy' }, f), false, 'whole words only');
-assert.equal(evaluate({ type: 'regex', value: 'deploy(ed|ment)' }, f), true);
-assert.equal(evaluate({ type: 'regex', value: '^DEPLOYMENT' }, f), true, 'regex ignores case');
+// The language, with Python precedence: or < and < not < ==/!= (chained) < | < ^ < & < !.
+const f = facts('Release Team', RELEASE, 'Dana', 'deployment finished, no action needed', ['Dana Cohen', 'Guy']);
+const is = (text, expected, bindings) => assert.equal(evaluate(compile(text).ast, f, bindings), expected, text);
+is('True and not False', true);
+is('is_dm or is_group and False', false, 'and binds tighter than or');
+is('(is_dm or is_group) and True', true);
+is('not is_dm == is_group', true, 'not is looser than ==, as in Python');
+is('!is_dm == is_group', true, '! binds tightest');
+is('!is_group != contains("deployment")', true);
+is('True != False != True', true, 'chained: True != False and False != True');
+is('True == True == False', false);
+is('True ^ True ^ True', true, '^ is left-to-right parity, as in Python');
+is('False | True & False', false, '& binds tighter than |');
+is('is_group && !is_dm || False', true, 'C-style spellings work too');
+is('is_group # a comment\n  and True', true);
+// Chats match by Teams ID when bound, so a renamed group chat still matches; by name otherwise.
+is('chat("Old name")', true, { 'Old name': RELEASE });
+is('chat("Release Team")', false, { 'Release Team': GROUP });
+is('chat("release team", "Other")', true);
+is('contains("no action")', true);
+is('contains("deploy")', false, 'whole words only');
+is('contains("nothing", "finished")', true, 'any of several');
+is(String.raw`regex(r"deploy(ed|ment)\b")`, true);
+is('regex("^DEPLOYMENT")', true, 'regex ignores case');
+// Mentions of anyone: full names, first names either way, and me.
+is('mentions(me)', true);
+is('mentions("Dana Cohen")', true);
+is('mentions("dana")', true, 'a first name matches the full mention');
+is('mentions("Dana Levi")', false);
+is('mentions("Alex")', false);
+is('mentions()', true, 'any mention');
+assert.equal(evaluate(compile('mentions("Dana Cohen")').ast, facts('P', GROUP, 'Alex', '@Dana hi', ['Dana'])), true, 'a shortened @mention matches the full name');
+assert.equal(evaluate(compile('mentions()').ast, facts('P', GROUP, 'Alex', 'hi')), false);
+
+// Errors point at the problem.
+const error = text => { try { compile(text); } catch (e) { return `${e.where}: ${e.message}`; } assert.fail(`${text} compiled`); };
+assert.equal(error('is_dmm'), 'line 1, col 1: unknown name "is_dmm"; did you mean is_dm?');
+assert.equal(error('contians("x")'), 'line 1, col 1: unknown function "contians"; did you mean contains?');
+assert.equal(error('is_dm and'), 'line 1, col 10: expected a condition after this');
+assert.equal(error('(is_dm'), 'line 1, col 7: expected ")"');
+assert.equal(error('is_dm\n  and regex("(")'), 'line 2, col 13: invalid regex: missing )');
+assert.equal(error('contains("x") contains("y")'), 'line 1, col 15: expected "and" or "or" before "contains"');
+assert.equal(error('chat(me)'), 'line 1, col 6: chat(…) takes text in quotes; "me" only works in mentions(…)');
+assert.equal(error('is_dm == not is_group'), 'line 1, col 10: expected a condition before "not"', 'as in Python');
+assert.match(error('contains("open'), /missing its closing quote/);
+assert.match(error(''), /write a condition/);
+assert.match(error('"deploy"'), /goes inside a function/);
 
 // One alert at the shortest delay among matching policies; disabled ones don't count.
 const policies = validatePolicies([
-  { id: 'all', name: 'Everything later', delaySeconds: 600, when: { type: 'any' } },
-  { id: 'release', name: 'Release, not routine', delaySeconds: 60,
-    when: { type: 'and', of: [{ type: 'chats', chats: [{ id: RELEASE, name: 'Release Team' }] }, { type: 'not', of: [{ type: 'contains', value: 'no action' }] }] } },
-  { id: 'off', name: 'Disabled', enabled: false, delaySeconds: 0, when: { type: 'any' } },
+  { id: 'all', name: 'Everything later', delaySeconds: 600, when: 'True' },
+  { id: 'release', name: 'Release, not routine', delaySeconds: 60, when: 'chat("Release Team") and not contains("no action")', chats: { 'Release Team': RELEASE } },
+  { id: 'off', name: 'Disabled', enabled: false, delaySeconds: 0, when: 'True' },
 ]);
 assert.deepEqual(matchPolicies(policies, f), { matched: [{ id: 'all', name: 'Everything later', delaySeconds: 600 }], delaySeconds: 600 });
 assert.equal(matchPolicies(policies, facts('Release Team', RELEASE, 'Dana', 'prod is down')).delaySeconds, 60);
 assert.deepEqual(matchPolicies([], f), { matched: [], delaySeconds: null });
 
-// Validation names the broken part.
-const bad = when => () => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when }]);
-assert.throws(bad({ type: 'regex', value: '(' }), /invalid regex/);
-assert.throws(bad({ type: 'contains', value: ' ' }), /enter the text/);
-assert.throws(bad({ type: 'chats', chats: [] }), /pick at least one chat/);
-assert.throws(bad({ type: 'not', of: [t, t] }), /exactly one/);
-assert.throws(bad({ type: 'and', of: [] }), /at least one/);
-assert.throws(bad({ type: 'teleport' }), /unknown condition/);
-assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 1.5, when: t }]), /whole number/);
-assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when: t }, { id: 'x', name: 'Y', delaySeconds: 0, when: t }]), /unique id/);
-let deep = t;
-for (let i = 0; i < 9; i++) deep = { type: 'not', of: [deep] };
-assert.throws(bad(deep), /nested too deeply/);
+// Validation names the policy and the position.
+const bad = (when, extra = {}) => () => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when, ...extra }]);
+assert.throws(bad('regex("(")'), /^Error: Policy 1 \(X\): line 1, col 7: invalid regex/);
+assert.throws(bad({ type: 'dm' }), /condition must be text/);
+assert.throws(bad('True', { chats: { A: 5 } }), /chat names to Teams chat IDs/);
+assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 1.5, when: 'True' }]), /whole number/);
+assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when: 'True' }, { id: 'x', name: 'Y', delaySeconds: 0, when: 'True' }]), /unique id/);
+assert.throws(bad('!'.repeat(100) + 'True'), /nested too deeply/);
 
-console.log('Policies: defaults match the old hardcoded alerts, and/or/xor/not, chats by ID, words, regex, shortest delay, disabled policies and validation passed.');
+// Saving binds chat names to IDs; renamed chats show under their new names.
+const list = { chats: [{ id: RELEASE, name: 'Release Team' }, { id: 'm1', name: 'Teams meeting' }, { id: 'm2', name: 'Teams meeting' }] };
+const [bound] = bindChats([{ id: 'p', name: 'P', delaySeconds: 0, when: 'chat("Release Team", "Teams meeting", "Gone")', chats: { Gone: 'old-id' } }], list);
+assert.deepEqual(bound.chats, { 'Release Team': RELEASE, Gone: 'old-id' }, 'unique names bind; shared names stay by name; earlier bindings survive');
+const [renamed] = withCurrentChatNames([bound], { chats: [{ id: RELEASE, name: 'Releases' }] });
+assert.equal(renamed.when, 'chat("Releases", "Teams meeting", "Gone")');
+assert.deepEqual(renamed.chats, { Releases: RELEASE, Gone: 'old-id' });
+assert.equal(renameChats('chat("A") or contains("A")', new Map([['A', 'B "x"']])), String.raw`chat("B \"x\"") or contains("A")`);
+
+// Conditions saved as trees before November 27 load as text with the same meaning.
+const old = { alerts: { policies: [
+  { id: 'a', name: 'A', delaySeconds: 0, when: { type: 'dm' } },
+  { id: 'b', name: 'B', delaySeconds: 0, when: { type: 'and', of: [{ type: 'chats', chats: [{ id: RELEASE, name: 'Release Team' }, { name: 'Ops' }] },
+    { type: 'not', of: [{ type: 'or', of: [{ type: 'contains', value: 'no action' }, { type: 'regex', value: String.raw`^ok\b` }] }] }] } },
+  { id: 'c', name: 'C', delaySeconds: 0, when: { type: 'xor', of: [{ type: 'any' }, { type: 'group' }, { type: 'mentionsMe' }] } },
+] } };
+const upgraded = validatePolicies(upgradeOldConditions(old).alerts.policies);
+assert.deepEqual(upgraded.map(p => p.when), ['is_dm',
+  String.raw`chat("Release Team", "Ops") and not (contains("no action") or regex("^ok\\b"))`,
+  '(True and not is_group and not mentions(me)) or (not True and is_group and not mentions(me)) or (not True and not is_group and mentions(me))']);
+assert.deepEqual(upgraded[1].chats, { 'Release Team': RELEASE });
+assert.equal(evaluate(compile(upgraded[1].when).ast, facts('Renamed', RELEASE, 'Dana', 'ok then'), upgraded[1].chats), false, 'regex escapes survive');
+assert.equal(evaluate(compile(upgraded[1].when).ast, facts('Renamed', RELEASE, 'Dana', 'prod down'), upgraded[1].chats), true);
+assert.equal(evaluate(compile(upgraded[2].when).ast, f), false, 'exactly one of: True and is_group are both true');
+
+// Editor helpers: what to complete at the caret, and the fuzzy chat match.
+assert.deepEqual(completionContext('chat("Rel', 9), { kind: 'string', from: 5, to: 9, query: 'Rel', call: 'chat' });
+assert.deepEqual(completionContext('mentions(me, ', 13), { kind: 'arg', from: 13, to: 13, query: '', call: 'mentions' });
+assert.equal(completionContext('is_d', 4).kind, 'name');
+assert.equal(completionContext('is_dm # chat("', 14), null, 'nothing inside comments');
+assert.deepEqual(fuzzyMatch('rt', 'Release Team').indexes, [0, 8], 'word starts');
+assert(fuzzyMatch('team', 'Release Team').score > fuzzyMatch('rt', 'Release Team').score, 'substrings rank first');
+assert.equal(fuzzyMatch('xyz', 'Release Team'), null);
+
+console.log('Policies: defaults, Python precedence, chained comparisons, chats by ID, mentions of anyone, errors with positions, shortest delay, validation, chat binding and renames, completion passed.');

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseConfigYaml, configYaml } from './config-format.mjs';
 import { CONFIG_FILE, ROOT } from "./local-paths.mjs";
-import { validatePolicies } from './policies.mjs';
+import { upgradeOldConditions, validatePolicies } from './policies.mjs';
 
 const CONFIG_EXAMPLE_FILE = join(ROOT, "config", "config.example.yaml");
 
@@ -24,7 +24,7 @@ export async function loadConfig() {
     await mkdir(dirname(CONFIG_FILE), { recursive: true });
     await copyFile(CONFIG_EXAMPLE_FILE, CONFIG_FILE);
   }
-  const config = parseConfigYaml(await readFile(CONFIG_FILE, "utf8"));
+  const config = upgradeOldConditions(parseConfigYaml(await readFile(CONFIG_FILE, "utf8")));
   validate(config);
   return config;
 }

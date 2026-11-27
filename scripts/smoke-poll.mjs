@@ -129,8 +129,8 @@ assert.equal(JSON.stringify(readChatList()), listBefore, 'old list kept');
 
 // Delayed alerts: the message is logged as waiting, then the alert is sent when due.
 const delayed = { ...config, alerts: { ...config.alerts, policies: [
-  { id: 'soon', name: 'Project X later', delaySeconds: 1, when: { type: 'chats', chats: [{ id: GROUP, name: 'Project X' }] } },
-  { id: 'much-later', name: 'Everything much later', delaySeconds: 600, when: { type: 'any' } },
+  { id: 'soon', name: 'Project X later', delaySeconds: 1, when: 'chat("Project X")', chats: { 'Project X': GROUP } },
+  { id: 'much-later', name: 'Everything much later', delaySeconds: 600, when: 'True' },
 ] } };
 delivered.length = 0;
 chats['Project X'].messages.push({ id: 'p4', author: 'Dana', time: at(0), text: 'release notes are up' });

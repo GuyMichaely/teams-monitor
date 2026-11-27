@@ -27,6 +27,10 @@ try {
   const page = await (await fetch(base + '/')).text();
   assert.equal(page, DASHBOARD_PAGE);
   new Function(page.match(/<script>([\s\S]*?)<\/script>/)[1]);
+  // The dashboard loads the policy language from the server without a token.
+  const language = await fetch(base + '/policy-lang.mjs');
+  assert.match(language.headers.get('content-type'), /javascript/);
+  assert.match(await language.text(), /export function compile/);
   assert.equal((await fetch(base + '/api/overview')).status, 401);
   assert.equal((await fetch(base + '/api/events', { headers: { Authorization: 'Bearer nope' } })).status, 401);
 
@@ -37,7 +41,7 @@ try {
   assert.equal(overview.delivery.phonesConnected, 0);
   assert.equal(overview.delivery.fcmConfigured, false);
 
-  logEvent({ kind: 'message', chat: 'Alex', text: 'first', reasons: [] });
+  logEvent({ kind: 'message', chat: 'Alex', author: 'Alex', text: 'first', policies: [] });
   logEvent({ kind: 'error', error: 'second' });
   const events = (await json('/api/events?limit=10')).body;
   assert.deepEqual(events.map(e => e.text || e.error), ['second', 'first'], 'newest first');
@@ -74,21 +78,25 @@ try {
   assert.equal(initial.usingDefaults, true);
   assert.deepEqual(initial.policies.map(p => p.id), ['dms', 'mentions', 'name']);
   const before = await readFile(CONFIG_FILE, 'utf8');
-  const invalid = await json('/api/policies', 'PUT', { policies: [{ id: 'x', name: 'X', delaySeconds: 0, when: { type: 'regex', value: '(' } }] });
+  const invalid = await json('/api/policies', 'PUT', { policies: [{ id: 'x', name: 'X', delaySeconds: 0, when: 'is_group and regex("(")' }] });
   assert.equal(invalid.status, 400);
-  assert.match(invalid.body.error, /invalid regex/);
+  assert.equal(invalid.body.error, 'Policy 1 (X): line 1, col 20: invalid regex: missing )');
   assert.equal(await readFile(CONFIG_FILE, 'utf8'), before, 'an invalid save leaves the config alone');
-  const mine = [{ id: 'later', name: 'Later', delaySeconds: 90, when: { type: 'and', of: [{ type: 'group' }, { type: 'not', of: [{ type: 'contains', value: 'lunch' }] }] } }];
+  const mine = [{ id: 'later', name: 'Later', delaySeconds: 90, when: 'is_group and not contains("lunch")' },
+    { id: 'dana', name: 'Dana', delaySeconds: 30, when: 'mentions("Dana Cohen")' }];
   assert.equal((await json('/api/policies', 'PUT', { policies: mine })).status, 200);
   assert.deepEqual((await loadConfig()).alerts.policies, mine);
   assert.equal((await json('/api/policies')).body.usingDefaults, false);
   const tried = (await json('/api/policies/try', 'POST', { policies: mine, sample: { chatId: '19:x@thread.v2', chatName: 'Project X', text: 'review please' } })).body;
   assert.deepEqual(tried, { ok: true, matched: [{ id: 'later', name: 'Later', delaySeconds: 90 }], delaySeconds: 90 });
   assert.equal((await json('/api/policies/try', 'POST', { policies: mine, sample: { chatId: '19:x@thread.v2', chatName: 'Project X', text: 'lunch?' } })).body.delaySeconds, null);
+  // The sample's mentions box: "me" and other people's names.
+  assert.equal((await json('/api/policies/try', 'POST', { policies: mine, sample: { chatName: 'Alex', text: 'lunch?', mentions: 'me, Dana' } })).body.delaySeconds, 30);
+  assert.equal((await json('/api/policies/try', 'POST', { policies: [{ id: 'm', name: 'M', delaySeconds: 0, when: 'mentions(me)' }], sample: { text: 'hi', mentions: 'me' } })).body.delaySeconds, 0);
   assert.equal((await json('/api/policies/try', 'POST', { policies: 'nope', sample: {} })).status, 400);
 
   // The chat list comes from the monitor; asking for a reload needs a running monitor.
-  assert.deepEqual((await json('/api/chats')).body, { loadedAt: null, chats: [], requested: false });
+  assert.deepEqual((await json('/api/chats')).body, { loadedAt: null, chats: [], requested: false, people: ['Alex'] }, 'authors seen in the log are offered for mentions');
   assert.equal((await json('/api/chats/refresh', 'POST')).status, 409);
   // Cancelling deletes the request the monitor is working on; the list itself is untouched.
   requestChatList();

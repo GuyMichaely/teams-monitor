@@ -7,7 +7,7 @@
 
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import { DATA_DIR, ROOT } from "./local-paths.mjs";
@@ -23,8 +23,8 @@ import { processRunId } from "./process-diagnostics.mjs";
 import { authOk, logDiagnostic, tokenMatches } from "./gui-diagnostics.mjs";
 import { TUNNEL_HOST, TUNNEL_NAME } from "./tunnel-config.mjs";
 import { DASHBOARD_PAGE } from "./dashboard-page.mjs";
-import { MAX_DELAY_SECONDS, matchPolicies, policiesOf, validatePolicies } from "./policies.mjs";
-import { chatKind } from "./rules.mjs";
+import { bindChats, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, validatePolicies, withCurrentChatNames } from "./policies.mjs";
+import { isSelf, normalize } from "./rules.mjs";
 import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from "./chat-list.mjs";
 
 const STOP_FILE = join(DATA_DIR, "STOP");
@@ -33,6 +33,19 @@ const ORCH_LOG = join(DATA_DIR, "orchestrator.log");
 const TUNNEL_LOG = join(DATA_DIR, "tunnel.log");
 const TUNNEL_OUT_LOG = join(DATA_DIR, "tunnel.out.log");
 const APK_RELEASE_URL = "https://github.com/GuyMichaely/teams-monitor/releases/download/android-latest/teams-monitor.apk";
+
+// The policy language is shared with the dashboard (highlighting, completion, errors).
+const POLICY_LANGUAGE = readFileSync(new URL("./policy-lang.mjs", import.meta.url), "utf8");
+
+// People offered by mentions("…") completion: DM partners in Teams' order, then
+// authors seen in the log. Never me.
+function knownPeople(me) {
+  const names = new Map();
+  const add = name => { const key = normalize(name); if (key && !names.has(key) && !isSelf(name, me)) names.set(key, name); };
+  for (const chat of readChatList()?.chats || []) if (chat.kind === "dm") add(chat.name);
+  for (const event of readEvents(2000)) if (event.kind === "message") add(event.author);
+  return [...names.values()];
+}
 
 const httpError = (code, message) => Object.assign(new Error(message), { httpCode: code });
 const sendJson = (res, status, value) => {
@@ -350,26 +363,33 @@ async function route(req, res, url, { token, config }) {
 
   if (method === "GET" && path === "/api/policies") {
     const current = await loadConfig();
-    return sendJson(res, 200, { policies: policiesOf(current), usingDefaults: current.alerts?.policies === undefined, maxDelaySeconds: MAX_DELAY_SECONDS });
+    return sendJson(res, 200, { policies: withCurrentChatNames(policiesOf(current), readChatList()), usingDefaults: current.alerts?.policies === undefined, maxDelaySeconds: MAX_DELAY_SECONDS });
   }
   if (method === "PUT" && path === "/api/policies") {
     const { policies } = await readJsonBody(req, 262_144);
     try { validatePolicies(policies); } catch (error) { throw httpError(400, error.message); }
+    const bound = bindChats(policies, readChatList());
     const current = await loadConfig();
-    current.alerts = { ...current.alerts, policies };
+    current.alerts = { ...current.alerts, policies: bound };
     await saveConfig(current);
-    return sendJson(res, 200, { ok: true, policies });
+    return sendJson(res, 200, { ok: true, policies: bound });
   }
   if (method === "POST" && path === "/api/policies/try") {
     // Evaluate a sample message against a (possibly unsaved) list of policies.
     const { policies, sample = {} } = await readJsonBody(req, 262_144);
     try { validatePolicies(policies); } catch (error) { throw httpError(400, error.message); }
     const threadId = typeof sample.chatId === "string" && sample.chatId ? sample.chatId : null;
-    const facts = { chat: String(sample.chatName || ""), threadId, kind: chatKind(threadId), text: String(sample.text || ""), mentionsMe: sample.mentionsMe === true };
-    return sendJson(res, 200, { ok: true, ...matchPolicies(policies, facts) });
+    // sample.mentions is what the dashboard's box says, e.g. "me, Dana Cohen".
+    const mentioned = String(sample.mentions || "").split(",").map(name => name.trim()).filter(Boolean);
+    const me = (await loadConfig()).alerts?.mentionNames || [];
+    const facts = messageFacts({ chat: sample.chatName, threadId, me,
+      message: { author: "", text: String(sample.text || ""), mentions: mentioned.filter(name => name.toLowerCase() !== "me") } });
+    if (mentioned.some(name => name.toLowerCase() === "me")) facts.mentionsMe = true;
+    return sendJson(res, 200, { ok: true, ...matchPolicies(bindChats(policies, readChatList()), facts) });
   }
   if (method === "GET" && path === "/api/chats") {
-    return sendJson(res, 200, { ...(readChatList() || { loadedAt: null, chats: [] }), requested: chatListRequested() });
+    const me = (await loadConfig()).alerts?.mentionNames || [];
+    return sendJson(res, 200, { ...(readChatList() || { loadedAt: null, chats: [] }), requested: chatListRequested(), people: knownPeople(me) });
   }
   if (method === "POST" && path === "/api/chats/refresh") {
     const status = await orchestratorStatus((await loadConfig()).pollIntervalMs);
@@ -415,6 +435,10 @@ export function startGui(config, websocketOptions) {
       if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         return res.end(DASHBOARD_PAGE);
+      }
+      if (req.method === "GET" && url.pathname === "/policy-lang.mjs") {
+        res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end(POLICY_LANGUAGE);
       }
       // Public download alias for the signed APK release.
       if (["GET", "HEAD"].includes(req.method) && url.pathname === "/app-debug.apk") {

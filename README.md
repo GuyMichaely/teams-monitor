@@ -35,11 +35,23 @@ alerts:
 
 ## Alert policies
 
-`alerts.policies` is a list; the dashboard's **Alert policies** panel edits it. Each policy has a name, a delay in seconds and a condition built from:
+`alerts.policies` is a list; the dashboard's **Alert policies** panel edits it. Each policy has a name, a delay in seconds, an on/off switch and a condition written as a short expression:
 
-- chat conditions: any message, chat is a DM, chat is a group chat, chat is one of a picked list;
-- text conditions: mentions me, contains a word or phrase (whole words, any case), matches a regex (any case);
-- **and**, **or**, **not**, and **xor** (exactly one of its conditions is true).
+```python
+chat("Release Team") and not contains("no action needed")
+mentions(me, "Dana Cohen") or (is_dm and !regex(r"^(ok|thanks)\b"))
+```
+
+| Condition | True when |
+|---|---|
+| `contains("word or phrase", …)` | the text contains any of them as whole words or phrases, any case |
+| `regex("pattern")` | the text matches the regular expression, any case |
+| `chat("Chat name", …)` | the message is in one of these chats |
+| `mentions(me, "Name", …)` | the message @mentions any of these people (a first name matches a full name); `mentions()` is any mention |
+| `is_dm`, `is_group` | the chat is one-on-one, or a group/meeting chat |
+| `True`, `False` | always, never |
+
+Operators: `and`, `or`, `not` (also `&&`, `||`, `!`), `==`, `!=`, `^`, `|`, `&`, parentheses, and `#` comments. Precedence is Python's, lowest first: `or`, `and`, `not`, `==`/`!=` (chained as in Python), `|`, `^`, `&`; `!` binds tightest. Strings take `"…"` or `'…'`; `r"…"` keeps backslashes as written. The editor highlights the syntax, explains errors with line and column, and completes with Tab: function names, then chats inside `chat("…")` (fuzzy, in Teams' order) and people inside `mentions(…)`.
 
 ```yaml
 alerts:
@@ -47,16 +59,13 @@ alerts:
     - id: release
       name: Release chatter, later
       delaySeconds: 300
-      when:
-        type: and
-        of:
-          - { type: chats, chats: [{ id: "19:…@thread.v2", name: Release Team }] }
-          - { type: not, of: [{ type: contains, value: no action needed }] }
+      when: chat("Release Team") and not contains("no action needed")
+      chats: { Release Team: "19:…@thread.v2" }   # written by the dashboard on save
 ```
 
 A message alerts when **any** enabled policy matches it: once, after the **shortest** delay among the matching policies. There is no priority between policies; exceptions go inside a condition with **not**. A delayed alert is sent when due even if I read the message meanwhile; stopping the monitor cancels alerts that aren't due yet (logged, never resent). My own messages never alert, whatever the policies say.
 
-Picked chats are stored by Teams' chat ID, so renamed group chats keep matching. The picker uses `data/chats.json`, the full Teams chat list in Teams' order (most recent first): the monitor loads it on its first run and when **Reload chat list** is clicked on the dashboard's **Setup** tab, and moves chats it sees unread while polling to the top. Polling waits while the list loads; a reload can be cancelled, keeping the old list. **Try a message** updates as you type and shows which policies a sample message would match, including an unsaved edit.
+Saving binds each `chat("Name")` to Teams' chat ID (`chats`), so a renamed chat keeps matching and the editor shows its new name; a name several chats share, or one not in the list, matches by name. Conditions saved by the earlier tree editor are converted to text when the config loads. Chat completion uses `data/chats.json`, the full Teams chat list in Teams' order (most recent first): the monitor loads it on its first run and when **Reload chat list** is clicked on the dashboard's **Setup** tab, and moves chats it sees unread while polling to the top. Polling waits while the list loads; a reload can be cancelled, keeping the old list. **Try a message** updates as you type and shows which policies a sample message (chat, text, and mentions such as `me, Dana Cohen`) would match, including an unsaved edit.
 
 ## Running
 
@@ -76,7 +85,8 @@ CLI helpers: `bun src/cli.mjs chats | unread | readchat "Name" | read [n] | stop
 ```text
 src/
   orchestrator.mjs   Poll loop: unread chats → read → policies → alert (now or delayed) → mark read → log.
-  policies.mjs       Alert policies: validation, evaluation, defaults.
+  policies.mjs       Alert policies: validation, matching, chat ID bindings, defaults.
+  policy-lang.mjs    The condition language (parser, evaluator, completion helpers); also served to the dashboard.
   delayed-alerts.mjs Alerts waiting for a policy's delay (data/pending-alerts.json for cancellation logs).
   chat-list.mjs      The full Teams chat list for the policy chat picker (data/chats.json).
   rules.mjs          Chat kind from Teams' chat ID; own-message detection.
