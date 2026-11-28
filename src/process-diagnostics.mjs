@@ -18,7 +18,7 @@ export function retainNewest(directory, pattern, keep) {
   for (const { name } of entries.slice(keep)) rmSync(join(directory, name), { recursive: true, force: true });
 }
 
-export function boundedWriter(path, maxBytes = 256 * 1024, copies = 2) {
+export function boundedWriter(path, maxBytes = 5 * 1024 * 1024, copies = 2) {
   mkdirSync(join(path, '..'), { recursive: true });
   let size = existsSync(path) ? statSync(path).size : 0;
   return (value, durable = false) => {

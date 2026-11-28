@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from './local-paths.mjs';
 import { loadConfig } from './context.mjs';
-import { loadState, saveState, markSeen, logEvent } from './state.mjs';
+import { loadState, saveState, markSeen, logEvent, startEventSession } from './state.mjs';
 import { createPoll } from './poll-status.mjs';
 import { isSelf } from './rules.mjs';
 import { matchPolicies, messageFacts, policiesOf } from './policies.mjs';
@@ -137,6 +137,7 @@ export async function run({ io, deliver = sendAlert, signal, configLoader = load
   const stopped = () => controller.signal.aborted || signal?.aborted || existsSync(STOP_FILE);
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   rmSync(STOP_FILE, { force: true });
+  startEventSession(); // each run logs to its own file
   cancelOrphanedAlerts(CANCELLED); // a crash or kill left these behind
   logEvent({ kind: 'started', pid: process.pid });
   let lastError = null, chatListTried = false;

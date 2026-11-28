@@ -26,10 +26,11 @@ export function parseYamlLogText(text, { limit = Infinity } = {}) {
   return Number.isFinite(limit) ? records.slice(-Math.max(0, limit)) : records;
 }
 
+/** Append one record; returns the bytes written. */
 export function appendYamlLog(path, record) {
   mkdirSync(dirname(path), { recursive: true });
   const fd = openSync(path, 'a');
-  try { writeSync(fd, yamlLogDocument(record), null, 'utf8'); }
+  try { return writeSync(fd, yamlLogDocument(record), null, 'utf8'); }
   finally { closeSync(fd); }
 }
 
@@ -55,7 +56,7 @@ export function readYamlLogTail(path, limit = 120, maxBytes = 262_144) {
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
-export function boundedYamlWriter(path, maxBytes = 256 * 1024, copies = 2) {
+export function boundedYamlWriter(path, maxBytes = 5 * 1024 * 1024, copies = 2) {
   mkdirSync(dirname(path), { recursive: true });
   let size = existsSync(path) ? statSync(path).size : 0;
   return (record, durable = false) => {

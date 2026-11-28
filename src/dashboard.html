@@ -173,6 +173,7 @@
         <button data-filter="log" class="active">Log</button>
       </div>
       <input id="search" type="search" placeholder="Search chat, author or text">
+      <select id="session" title="Each start of the monitor logs to its own file, kept for 30 days"><option value="">Latest run</option></select>
     </div>
     <ul class="events" id="events"><li class="empty">Loading…</li></ul>
   </section>
@@ -209,6 +210,8 @@ let token = "";
 try { token = localStorage.guiToken || ""; } catch {}
 const CATEGORIES = ["alerts", "errors", "log"];
 let filters = new Set(CATEGORIES), events = [], overviewData = null, lastCompletedAt = null;
+// Which monitor run's log is shown: "" follows the latest run.
+let viewSession = "", sessions = [];
 let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], otherChats: [], people: [], loadedAt: null };
 
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -297,6 +300,7 @@ function eventHtml(e) {
   if (e.kind === "alert") return messageHtml(e, e.at, alertResult(e.alert, "Delayed alert sent"));
   if (e.kind === "alert_cancelled") return messageHtml(e, e.at, '<div class="result muted">Delayed alert cancelled · ' + escapeHtml(e.reason || "") + "</div>");
   const system = { started: "Monitor started", stopped: "Monitor stopped", recovered: e.message,
+    log_continued: "Log continued in a new file (the previous one reached 10 MB)",
     chats_loaded: "Loaded " + e.count + " chats from Teams" + (e.people === undefined ? "" : ", " + e.otherChats + " more from its cache, and " + e.people + " people"), chats_cancelled: "Chat list reload cancelled; kept the previous list" }[e.kind];
   const text = e.kind === "error" ? (e.chat ? e.chat + ": " : "") + e.error : system || e.kind;
   return '<li class="event ' + (e.kind === "error" ? "error" : "system") + '"><div class="time">' + escapeHtml(when(e.at)) + '</div><div class="text">' + escapeHtml(text) + "</div></li>";
@@ -308,6 +312,16 @@ function categories(e) {
   if (e.alert || e.kind === "alert" || e.kind === "alert_cancelled") list.push("alerts");
   if (e.kind === "error" || alertFailed(e.alert)) list.push("errors");
   return list.length ? list : ["log"];
+}
+
+// The run picker: the latest run first, then older ones with their start and last event.
+function renderSessions(list) {
+  if (JSON.stringify(list) === JSON.stringify(sessions)) return;
+  sessions = list;
+  const label = (s, i) => i === 0 ? "Latest run · since " + when(s.startedAt) : when(s.startedAt) + " – " + when(s.lastAt);
+  $("session").innerHTML = (list.length ? list : [null]).map((s, i) => '<option value="' + (i === 0 ? "" : escapeHtml(s.id)) + '">' +
+    escapeHtml(s ? label(s, i) : "Latest run") + "</option>").join("");
+  $("session").value = viewSession;
 }
 
 function renderEvents() {
@@ -712,19 +726,22 @@ async function tryMessage() {
   }
 }
 
-let refreshing = false;
+let refreshing = false, refreshQueued = false;
 async function refresh() {
-  if (refreshing) return;
+  if (refreshing) { refreshQueued = true; return; } // e.g. a run picked mid-refresh
   refreshing = true;
   try {
-    const [o, e] = await Promise.all([api("/api/overview"), api("/api/events?limit=300")]);
+    const [o, list] = await Promise.all([api("/api/overview"), api("/api/event-sessions")]);
+    if (viewSession && !list.some(s => s.id === viewSession)) viewSession = ""; // deleted after 30 days
+    renderSessions(list);
+    const e = await api("/api/events?limit=300" + (viewSession ? "&session=" + encodeURIComponent(viewSession) : ""));
     renderOverview(o);
     const changed = JSON.stringify(e) !== JSON.stringify(events);
     events = e;
     if (changed) renderEvents();
     if ($("notice").dataset.sticky !== "1") notice("");
   } catch (error) { notice("Could not refresh: " + error.message); }
-  finally { refreshing = false; }
+  finally { refreshing = false; if (refreshQueued) { refreshQueued = false; refresh(); } }
 }
 
 async function act(button, work) {
@@ -756,6 +773,7 @@ document.querySelectorAll("[data-filter]").forEach(button => button.onclick = ()
   renderEvents();
 });
 $("search").oninput = renderEvents;
+$("session").onchange = () => { viewSession = $("session").value; refresh(); };
 $("addPolicy").onclick = () => startEdit(-1);
 $("tryChat").oninput = scheduleTry;
 $("tryText").oninput = scheduleTry;

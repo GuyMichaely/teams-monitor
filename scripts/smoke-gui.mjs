@@ -1,9 +1,11 @@
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { existsSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { loadConfig, saveConfig } from '../src/context.mjs';
 import { startGui } from '../src/gui-server.mjs';
-import { logEvent } from '../src/state.mjs';
+import { EVENTS_DIR, logEvent, startEventSession } from '../src/state.mjs';
 import { FCM_REGISTRATION_FILE } from '../src/fcm-registration.mjs';
 import { DASHBOARD_PAGE } from '../src/dashboard-page.mjs';
 import { CONFIG_FILE } from '../src/local-paths.mjs';
@@ -45,6 +47,28 @@ try {
   logEvent({ kind: 'error', error: 'second' });
   const events = (await json('/api/events?limit=10')).body;
   assert.deepEqual(events.map(e => e.text || e.error), ['second', 'first'], 'newest first');
+
+  // Each monitor start logs to its own file; the dashboard shows the latest unless asked.
+  const firstRun = (await json('/api/event-sessions')).body[0].id;
+  const old = join(EVENTS_DIR, '2026-09-01T10-00-00-000Z.yaml');
+  const recent = join(EVENTS_DIR, '2026-09-20T10-00-00-000Z.yaml');
+  for (const [path, days] of [[old, 31], [recent, 29]]) {
+    writeFileSync(path, '---\nat: 2026-09-01T10:00:00.000Z\nkind: started\n');
+    utimesSync(path, new Date(Date.now() - days * 86_400_000), new Date(Date.now() - days * 86_400_000));
+  }
+  const now = Date.now();
+  const secondRun = startEventSession(now);
+  assert(!existsSync(old), 'files untouched for 30 days are deleted');
+  assert(existsSync(recent));
+  const thirdRun = startEventSession(now);
+  assert.notEqual(thirdRun, secondRun, 'two starts in one millisecond get two files');
+  logEvent({ kind: 'started', pid: 1 });
+  const runs = (await json('/api/event-sessions')).body;
+  assert.deepEqual(runs.map(run => run.id), [thirdRun, secondRun, firstRun, '2026-09-20T10-00-00-000Z'], 'newest first');
+  assert.equal(runs[0].startedAt, new Date(now + 1).toISOString());
+  assert.deepEqual((await json('/api/events')).body.map(e => e.kind), ['started']);
+  assert.deepEqual((await json('/api/events?session=' + firstRun)).body.map(e => e.text || e.error), ['second', 'first']);
+  assert.deepEqual((await json('/api/events?session=' + encodeURIComponent('../state'))).body, [], 'only event files can be read');
 
   // Phone registration and the control sync the installed app polls.
   assert.equal((await json('/api/fcm/register', 'POST', { fid: 'short' })).status, 400);

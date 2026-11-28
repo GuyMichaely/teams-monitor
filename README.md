@@ -93,7 +93,7 @@ src/
   alerts.mjs         FCM + WebSocket delivery: preferred first, then the other, same alertId.
   gui-server.mjs     Dashboard, JSON API, phone WebSocket hub (/ws/alerts), tunnel control.
   dashboard.html     The dashboard page.
-  state.mjs          Seen-message state (data/state.json) and event log (data/events.yaml).
+  state.mjs          Seen-message state (data/state.json) and event log (data/events/, one file per monitor run, kept 30 days).
   teams.mjs, monitor.mjs, teams-read-state.mjs   Teams CDP access.
   fcm-registration.mjs  Phone's Firebase Installation ID (data/fcm-registration.json).
   gui-supervisor.mjs, supervisor-status.mjs, process-diagnostics.mjs  GUI supervision.

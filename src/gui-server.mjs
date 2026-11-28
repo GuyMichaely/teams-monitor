@@ -12,7 +12,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import { DATA_DIR, ROOT } from "./local-paths.mjs";
 import { loadConfig, saveConfig } from "./context.mjs";
-import { readEvents } from "./state.mjs";
+import { listEventSessions, readEvents } from "./state.mjs";
 import { readPoll } from "./poll-status.mjs";
 import { hardStop } from "./orchestrator.mjs";
 import { deliveryPolicy, requestPhoneSync, sendAlert } from "./alerts.mjs";
@@ -304,8 +304,9 @@ async function route(req, res, url, { token, config }) {
   if (method === "GET" && path === "/api/overview") return sendJson(res, 200, await overview());
   if (method === "GET" && path === "/api/events") {
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 200, 1), 1000);
-    return sendJson(res, 200, readEvents(limit));
+    return sendJson(res, 200, readEvents(limit, url.searchParams.get("session") || null));
   }
+  if (method === "GET" && path === "/api/event-sessions") return sendJson(res, 200, listEventSessions());
   if (method === "GET" && path === "/api/supervisor/status") return sendJson(res, 200, await supervisorStatus());
 
   if (method === "POST" && path === "/api/start") {
