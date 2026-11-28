@@ -16,11 +16,13 @@ The user asked to restart from a minimal system. On the `mvp` branch:
 - The tray app stays; its Keep screen on feature was removed by user request.
 - Everything removed is preserved at tag `archive/agentic-2026-11-10` (agentic HEAD) and `archive/main-2026-11-10` (main at the time).
 - `main` must stay unaffected: it is the user's live installation while the MVP is developed. Do not merge, push or deploy to main without an explicit decision.
-- This folder (`C:/Users/GuyMichaely/projects/teams-monitor-agentic`) is the permanent manually managed worktree behind the **TM — MVP** shortcut (launched with the legacy `--agentic` flag, which only selects the label). Quit the prod tray before starting this one; both use GUI port 8090 and the same tunnel.
+- This folder (`C:/Users/GuyMichaely/projects/teams-monitor-agentic`) is the permanent manually managed worktree behind the **TM — MVP** shortcut (launched with the legacy `--agentic` flag, which only selects the label). Quit the prod tray before starting this one; both use GUI port 8090 and the same tunnel. On the phone, force-stop TM and open TM MVP (see Android app).
 
 ## Android app
 
-Not changed in the MVP (no local Android toolchain; the APK release workflow publishes to the release the phone uses, so do not trigger it from this branch). The PC keeps the installed app's protocol:
+The MVP has its own app (user decision, November 28, 2026; the user plans to redesign it here): product flavor `mvp`, package `com.guymichaely.teamsmonitor.mvp`, "TM MVP" with an orange icon. It installs next to prod's TM instead of updating it. Pushes to `mvp` that touch `android-app/**` publish it to release `android-mvp-latest` (`teams-monitor-mvp.apk`, never marked Latest); `main` keeps building the `prod` flavor into `android-latest`. The workflow picks flavor, tag and Firebase secret by branch (`FIREBASE_GOOGLE_SERVICES_JSON_MVP_BASE64` for MVP; the app is registered in the same Firebase project, done with the PC service account through the Firebase Management API because the user's Chrome Google account can't open the project). Pushing `mvp` and building the MVP app is allowed; anything on `main` still needs a decision. There is no local Android toolchain: CI is the compiler.
+
+Both apps use the same server address and deliberately do no stack check (user decision): only one stack runs at a time, and when switching the user force-stops the other app (stopping its sync, FCM and WebSocket) and opens the matching one, which posts its FID via `/api/control/sync`. A stray sync from the wrong app would simply redirect FCM to it until the right app is opened again. The PC keeps the installed app's protocol:
 
 - Alert wire format: `kind: alert`, `alertId`, `chat`, `author`, `text`, `time`, plus `primaryTransport` and `websocketWanted` (string over FCM). The app dedupes by `alertId` across FCM and WebSocket.
 - On WebSocket connect and on transport change the GUI sends `{kind: control, actions: [set_primary_<t>, start_ws|stop_ws]}`; if WebSocket is not wanted it closes the socket after 1s.

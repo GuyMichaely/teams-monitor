@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Overrides for the MVP app so it is told apart from prod on the phone. -->
+    <string name="app_name">TM MVP</string>
+</resources>

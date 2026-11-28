@@ -2,6 +2,17 @@
 
 Personal-use, sideloaded Android app for the Teams monitoring system in this repo.
 
+## Two apps: prod and MVP
+
+The `stream` product flavor builds two apps that install side by side:
+
+| Flavor | Package | Name / icon | Built from | Release |
+| --- | --- | --- | --- | --- |
+| `prod` | `com.guymichaely.teamsmonitor` | TM, blue | `main` | `android-latest` / `teams-monitor.apk` |
+| `mvp` | `com.guymichaely.teamsmonitor.mvp` | TM MVP, orange | `mvp` | `android-mvp-latest` / `teams-monitor-mvp.apk` |
+
+Both use the same server address and neither checks which PC stack it is talking to; only one stack runs at a time. When switching stacks, **force-stop the other app** (Android then runs none of its sync, FCM or WebSocket) and open the matching app once: opening it posts its FCM registration to the running PC.
+
 ## What it does
 
 The native main screen shows WebSocket connection status, server URL, the last alert, quick alert toggles, and buttons for the web dashboard, Settings, battery-optimization exemption, alarm testing, and diagnostics export.
@@ -11,7 +22,7 @@ The server has two alert-delivery capabilities: WebSocket and Firebase Cloud Mes
 For either path, configure the server/control connection:
 
 ```text
-Default server URL: https://gui.guymichaely.com
+Default server URL: https://teams-monitor.guymichaely.com
 Default access token: h
 ```
 
@@ -119,16 +130,16 @@ The main screen's **Test alarm** button uses the current alarm settings and beco
 
 ## GitHub build and download
 
-Open the [latest APK download](https://github.com/GuyMichaely/teams-monitor/releases/download/android-latest/teams-monitor.apk) on the phone and install it, then open **TM**. Configure the server URL and access token shown above; saving connection settings synchronizes the phone with the PC.
+Open the [latest MVP APK download](https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk) on the phone and install it, then open **TM MVP**. Configure the server URL and access token shown above; saving connection settings synchronizes the phone with the PC.
 
-The **Android APK** workflow (`.github/workflows/android-apk.yml`) runs when Android code or the workflow changes on `main`, and supports manual runs from GitHub Actions. It publishes `teams-monitor.apk` to the stable `android-latest` release and also uploads a workflow artifact. Versions use code `100000 + GITHUB_RUN_NUMBER` and name `1.0.<run number>`.
+The **Android APK** workflow (`.github/workflows/android-apk.yml`) runs when Android code or the workflow changes on `main` or `mvp`, and supports manual runs (`gh workflow run android-apk.yml --ref mvp`). The branch picks the flavor, release tag, APK name and Firebase secret (table above); each also uploads a workflow artifact. The MVP release is never marked as the repository's Latest. Versions use code `100000 + GITHUB_RUN_NUMBER` and name `1.0.<run number>`.
 
 Repository Actions secrets:
 
-- `ANDROID_DEBUG_KEYSTORE_BASE64`: base64 of the existing local debug signing key. Publishing is skipped without it; do not substitute a new key for an existing installation.
-- `FIREBASE_GOOGLE_SERVICES_JSON_BASE64`: base64 of `app/google-services.json`. Without it, the APK builds but cannot initialize Firebase/FCM.
+- `ANDROID_DEBUG_KEYSTORE_BASE64`: base64 of the existing local debug signing key, shared by both apps. Publishing is skipped without it; do not substitute a new key for an existing installation.
+- `FIREBASE_GOOGLE_SERVICES_JSON_BASE64` (prod) and `FIREBASE_GOOGLE_SERVICES_JSON_MVP_BASE64` (MVP): base64 of `app/google-services.json`. Both apps are registered in the same Firebase project, so the PC's service account sends to either; the MVP file lists both packages. Without it, the APK builds but cannot initialize Firebase/FCM.
 
-The PC service-account private key is not needed in the APK or this workflow. The public GUI URL [gui.guymichaely.com/app-debug.apk](https://gui.guymichaely.com/app-debug.apk) redirects to the latest GitHub release APK, independently of local builds.
+The PC service-account private key is not needed in the APK or this workflow. The dashboard's `/app-debug.apk` redirects to the GitHub release APK of the stack serving it (the MVP dashboard to the MVP app), independently of local builds.
 
 ## Local build and install
 
@@ -136,13 +147,13 @@ Requirements are JDK 17, Android SDK 34, and Gradle 8.9 (the wrapper is checked 
 
 ```powershell
 cd android-app
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleMvpDebug
 ```
 
 Debug output:
 
 ```text
-app\build\outputs\apk\debug\app-debug.apk
+app\build\outputs\apk\mvp\debug\app-mvp-debug.apk
 ```
 
 The GUI's `/app-debug.apk` URL always downloads the GitHub release, not this local output. Use USB installation below to test a local build.
@@ -150,17 +161,17 @@ The GUI's `/app-debug.apk` URL always downloads the GitHub release, not this loc
 To install over USB with Android platform-tools and USB debugging enabled, run from `android-app`:
 
 ```powershell
-adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb install -r app\build\outputs\apk\mvp\debug\app-mvp-debug.apk
 ```
 
-To install the published GitHub build instead, start the GUI and tunnel, open `https://gui.guymichaely.com/app-debug.apk` on the phone, and install the downloaded APK.
+To install the published GitHub build instead, start the GUI and tunnel, open `https://teams-monitor.guymichaely.com/app-debug.apk` on the phone, and install the downloaded APK.
 
 **Back up `%USERPROFILE%\.android\debug.keystore`.** Updates must use the same signing key as the installed app. Keep `app/google-services.json` present before building to include Firebase configuration.
 
 When updating an existing installation, use a version code at least as high as the installed app's code (shown in **Copy diagnostics**). The default build uses code `1`; override it with the `appVersionCode` Gradle property, and optionally set `appVersionName`. For example, if the installed code is `100123`:
 
 ```powershell
-.\gradlew.bat assembleDebug -PappVersionCode=100124 -PappVersionName=1.0.local
+.\gradlew.bat assembleMvpDebug -PappVersionCode=100124 -PappVersionName=1.0.local
 ```
 
 ## Testing
@@ -168,12 +179,12 @@ When updating an existing installation, use a version code at least as high as t
 Run Android filter unit tests and compile the APK from `android-app`:
 
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
+.\gradlew.bat testMvpDebugUnitTest assembleMvpDebug
 ```
 
 On a phone, check time/category/search combinations, a no-results export, clipboard contents, and sharing the text attachment to a receiving app. Confirm both export buttons use the same filters. The APK publishing workflow runs the unit tests before publishing.
 
-For WebSocket testing, run the GUI and tunnel, set the app's server URL to `https://gui.guymichaely.com`, and use the same access token as `GUI_TOKEN`.
+For WebSocket testing, run the GUI and tunnel, set the app's server URL to `https://teams-monitor.guymichaely.com`, and use the same access token as `GUI_TOKEN`.
 
 Saving connection settings immediately runs a control synchronization and applies the current WebSocket policy. The dashboard WebView uses the same server URL.
 

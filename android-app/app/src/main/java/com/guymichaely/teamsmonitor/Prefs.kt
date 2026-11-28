@@ -141,7 +141,7 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean(KEY_USE_SYSTEM_RINGTONE, value).apply()
 
     companion object {
-        const val DEFAULT_URL = "https://gui.guymichaely.com"
+        const val DEFAULT_URL = "https://teams-monitor.guymichaely.com"
         const val DEFAULT_TOKEN = "h"
         private const val KEY_URL = "server_url"
         private const val KEY_TOKEN = "token"

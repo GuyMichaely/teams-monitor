@@ -98,7 +98,7 @@ src/
   fcm-registration.mjs  Phone's Firebase Installation ID (data/fcm-registration.json).
   gui-supervisor.mjs, supervisor-status.mjs, process-diagnostics.mjs  GUI supervision.
 scripts/windows/TeamsMonitorTray.cs  Native tray app.
-android-app/                         Android companion (unchanged in the MVP).
+android-app/                         Android companion; this branch publishes it as the separate "TM MVP" app.
 ```
 
 - Only messages that arrive after the monitor starts can alert; the unread backlog at startup is marked seen, not replayed.
@@ -112,7 +112,7 @@ The monitor restarts Teams with the WebView2 remote-debugging argument if it isn
 
 ## Android app
 
-Download the [latest APK](https://github.com/GuyMichaely/teams-monitor/releases/download/android-latest/teams-monitor.apk) (also redirected from `/app-debug.apk` on the dashboard host). The GitHub Action builds and publishes it on Android changes pushed to `main`. See `android-app/README.md`.
+The MVP has its own app, **TM MVP** (`com.guymichaely.teamsmonitor.mvp`, orange icon), which installs next to the prod **TM** app instead of updating it. Download the [latest MVP APK](https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk) (also redirected from `/app-debug.apk` on the dashboard host). The GitHub Action builds and publishes it on Android changes pushed to `mvp`; prod's app still comes from `main`. When switching to the MVP stack, force-stop TM and open TM MVP once (and the reverse). See `android-app/README.md`.
 
 ## Tests
 

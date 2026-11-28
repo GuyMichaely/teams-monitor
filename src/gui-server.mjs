@@ -32,7 +32,8 @@ const HEARTBEAT_FILE = join(DATA_DIR, "heartbeat.json");
 const ORCH_LOG = join(DATA_DIR, "orchestrator.log");
 const TUNNEL_LOG = join(DATA_DIR, "tunnel.log");
 const TUNNEL_OUT_LOG = join(DATA_DIR, "tunnel.out.log");
-const APK_RELEASE_URL = "https://github.com/GuyMichaely/teams-monitor/releases/download/android-latest/teams-monitor.apk";
+// The MVP app ("TM MVP"), released from the mvp branch; prod's APK lives at android-latest.
+const APK_RELEASE_URL = "https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk";
 
 // The policy language is shared with the dashboard (highlighting, completion, errors).
 const POLICY_LANGUAGE = readFileSync(new URL("./policy-lang.mjs", import.meta.url), "utf8");
