@@ -51,7 +51,7 @@ mentions(me, "Dana Cohen") || (is_dm && !regex("^(ok|thanks)\b"))
 | `is_dm`, `is_group` | the chat is one-on-one, or a group/meeting chat |
 | `true`, `false` | always, never |
 
-It is written like JavaScript/TypeScript: `&&`, `||`, `!`, `==`, `!=`, `^`, `|`, `&`, parentheses, and `//` comments, with JavaScript's precedence, lowest first: `||`, `&&`, `|`, `^`, `&`, `==`/`!=` (left to right), then `!` binds tightest. Strings take `"…"` or `'…'`; `\n \t \r \\ \" \'` are escapes and any other backslash is kept as written, so `regex("\bok\b")` works. Python's `and`/`or`/`not`/`True` are errors that point at the JavaScript spelling. The editor highlights the syntax, explains errors with line and column, and completes with Tab: function names, then chats inside `chat("…")` (fuzzy: Teams' chat list in Teams' order, then, below a separator, chats only Teams' cache knows) and people inside `mentions(…)`.
+It is written like JavaScript/TypeScript: `&&`, `||`, `!`, `==`, `!=`, `^`, `|`, `&`, parentheses, and `//` comments, with JavaScript's precedence, lowest first: `||`, `&&`, `|`, `^`, `&`, `==`/`!=` (left to right), then `!` binds tightest. Strings take `"…"` or `'…'`; `\n \t \r \\ \" \'` are escapes and any other backslash is kept as written, so `regex("\bok\b")` works. The editor highlights the syntax, explains errors with line and column, and completes with Tab: function names, then chats inside `chat("…")` (fuzzy: Teams' chat list in Teams' order, then, below a separator, chats only Teams' cache knows) and people inside `mentions(…)`.
 
 ```yaml
 alerts:

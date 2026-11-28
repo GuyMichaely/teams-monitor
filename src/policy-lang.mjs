@@ -23,8 +23,6 @@ export const NAMES = {
   false: 'Always false',
 };
 const CONSTANTS = { true: true, false: false };
-// Python's words for the operators get a pointer to the JavaScript spelling.
-const WORD_OPERATORS = { and: '&&', or: '||', not: '!' };
 const MAX_TEXT = 4000, MAX_DEPTH = 60, MAX_VALUE = 500;
 
 export const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/^@\s*/, '');
@@ -80,7 +78,6 @@ export function tokenize(text) {
 }
 
 const significant = token => token.type !== 'ws' && token.type !== 'comment';
-const unexpected = token => `unexpected character "${token.text}"${token.text === '#' ? '; comments start with //' : ''}`;
 
 // Marks each token with the function whose parentheses contain it (call), and
 // what follows it, for highlighting, completion and renames.
@@ -157,9 +154,8 @@ class Parser {
       if (!token.closed) this.fail('this text is missing its closing quote');
       this.fail('text in quotes goes inside a function, e.g. contains("…")');
     }
-    if (token.type === 'error') this.fail(unexpected(token));
+    if (token.type === 'error') this.fail(`unexpected character "${token.text}"`);
     if (token.type === 'op') this.fail(`unexpected "${token.text}"`);
-    if (token.text in WORD_OPERATORS) this.fail(`write ${WORD_OPERATORS[token.text]} instead of "${token.text}"`);
     this.take();
     if (!this.is('(')) return { t: 'name', name: token.text, start: token.start, end: token.end };
     this.take();
@@ -216,8 +212,6 @@ export function compile(text) {
   if (parser.peek()) {
     const token = parser.peek();
     parser.fail(token.type === 'op' && token.text === ')' ? 'this ")" has no matching "("'
-      : token.type === 'error' ? unexpected(token)
-      : token.text in WORD_OPERATORS ? `write ${WORD_OPERATORS[token.text]} instead of "${token.text}"`
       : `expected && or || before "${token.text ?? text.slice(token.start, token.end)}"`);
   }
   const chats = [], people = [];

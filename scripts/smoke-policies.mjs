@@ -72,11 +72,8 @@ assert.equal(error('(is_dm'), 'line 1, col 7: expected ")"');
 assert.equal(error('is_dm\n  && regex("(")'), 'line 2, col 12: invalid regex: missing )');
 assert.equal(error('contains("x") contains("y")'), 'line 1, col 15: expected && or || before "contains"');
 assert.equal(error('chat(me)'), 'line 1, col 6: chat(…) takes text in quotes; "me" only works in mentions(…)');
-// Python spellings point at the JavaScript ones.
-assert.equal(error('is_dm and is_group'), 'line 1, col 7: write && instead of "and"');
-assert.equal(error('not is_dm'), 'line 1, col 1: write ! instead of "not"');
-assert.equal(error('True'), 'line 1, col 1: unknown name "True"; did you mean true?');
-assert.equal(error('is_dm # note'), 'line 1, col 7: unexpected character "#"; comments start with //');
+assert.equal(error('is_dm and is_group'), 'line 1, col 7: expected && or || before "and"');
+assert.equal(error('is_dm # note'), 'line 1, col 7: expected && or || before "#"');
 assert.match(error('contains("open'), /missing its closing quote/);
 assert.match(error(''), /write a condition/);
 assert.match(error('"deploy"'), /goes inside a function/);
@@ -125,4 +122,4 @@ assert.deepEqual(fuzzyMatch('rt', 'Release Team').indexes, [0, 8], 'word starts'
 assert(fuzzyMatch('team', 'Release Team').score > fuzzyMatch('rt', 'Release Team').score, 'substrings rank first');
 assert.equal(fuzzyMatch('xyz', 'Release Team'), null);
 
-console.log('Policies: defaults, JavaScript precedence, Python spellings pointed out, chats by ID, mentions by Teams user ID with an exact-label fallback, errors with positions, shortest delay, validation, chat and people binding and renames, completion passed.');
+console.log('Policies: defaults, JavaScript precedence, chats by ID, mentions by Teams user ID with an exact-label fallback, errors with positions, shortest delay, validation, chat and people binding and renames, completion passed.');
