@@ -10,7 +10,7 @@
 // dashboard shows its new name.
 
 import { chatKind, normalize } from './rules.mjs';
-import { compile, evaluate, PolicySyntaxError, quote, renameChats } from './policy-lang.mjs';
+import { compile, evaluate, PolicySyntaxError, renameChats } from './policy-lang.mjs';
 
 export const MAX_DELAY_SECONDS = 86_400;
 const MAX_POLICIES = 100, MAX_BINDINGS = 200;
@@ -77,39 +77,6 @@ export function matchPolicies(policies, facts) {
   const matched = policies.filter(policy => policy.enabled !== false && evaluate(compileCondition(policy.when).ast, facts, policy.chats || {}))
     .map(({ id, name, delaySeconds }) => ({ id, name, delaySeconds }));
   return { matched, delaySeconds: matched.length ? Math.min(...matched.map(policy => policy.delaySeconds)) : null };
-}
-
-// Before November 27, 2026 conditions were saved as trees ({ type: 'and', of: [...] }).
-// Loading converts them to text; the next save stores the text.
-function treeToText(node, bindings) {
-  const group = child => ['and', 'or', 'xor'].includes(child.type) && child.of.length > 1 ? `(${treeToText(child, bindings)})` : treeToText(child, bindings);
-  switch (node?.type) {
-    case 'and': return node.of.map(group).join(' and ');
-    case 'or': return node.of.map(group).join(' or ');
-    case 'not': return `not ${group(node.of[0])}`;
-    case 'xor': // "exactly one of"
-      return node.of.length === 2 ? `${group(node.of[0])} != ${group(node.of[1])}`
-        : node.of.map((_, i) => `(${node.of.map((child, j) => (i === j ? '' : 'not ') + group(child)).join(' and ')})`).join(' or ');
-    case 'any': return 'True';
-    case 'dm': return 'is_dm';
-    case 'group': return 'is_group';
-    case 'mentionsMe': return 'mentions(me)';
-    case 'contains': return `contains(${quote(node.value)})`;
-    case 'regex': return `regex(${quote(node.value)})`;
-    case 'chats':
-      for (const chat of node.chats) if (chat.id) bindings[chat.name] = chat.id;
-      return `chat(${node.chats.map(chat => quote(chat.name)).join(', ')})`;
-    default: return 'False';
-  }
-}
-export function upgradeOldConditions(config) {
-  for (const policy of config?.alerts?.policies || []) {
-    if (!policy || typeof policy.when !== 'object' || policy.when === null) continue;
-    const bindings = { ...policy.chats };
-    policy.when = treeToText(policy.when, bindings);
-    if (Object.keys(bindings).length) policy.chats = bindings;
-  }
-  return config;
 }
 
 /**

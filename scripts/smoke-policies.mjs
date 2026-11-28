@@ -1,6 +1,6 @@
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
-import { bindChats, DEFAULT_POLICIES, matchPolicies, messageFacts, upgradeOldConditions, validatePolicies, withCurrentChatNames } from '../src/policies.mjs';
+import { bindChats, DEFAULT_POLICIES, matchPolicies, messageFacts, validatePolicies, withCurrentChatNames } from '../src/policies.mjs';
 import { compile, completionContext, evaluate, fuzzyMatch, renameChats } from '../src/policy-lang.mjs';
 
 const me = ['Guy Michaely', 'Guy'];
@@ -96,22 +96,6 @@ const [renamed] = withCurrentChatNames([bound], { chats: [{ id: RELEASE, name: '
 assert.equal(renamed.when, 'chat("Releases", "Teams meeting", "Gone")');
 assert.deepEqual(renamed.chats, { Releases: RELEASE, Gone: 'old-id' });
 assert.equal(renameChats('chat("A") or contains("A")', new Map([['A', 'B "x"']])), String.raw`chat("B \"x\"") or contains("A")`);
-
-// Conditions saved as trees before November 27 load as text with the same meaning.
-const old = { alerts: { policies: [
-  { id: 'a', name: 'A', delaySeconds: 0, when: { type: 'dm' } },
-  { id: 'b', name: 'B', delaySeconds: 0, when: { type: 'and', of: [{ type: 'chats', chats: [{ id: RELEASE, name: 'Release Team' }, { name: 'Ops' }] },
-    { type: 'not', of: [{ type: 'or', of: [{ type: 'contains', value: 'no action' }, { type: 'regex', value: String.raw`^ok\b` }] }] }] } },
-  { id: 'c', name: 'C', delaySeconds: 0, when: { type: 'xor', of: [{ type: 'any' }, { type: 'group' }, { type: 'mentionsMe' }] } },
-] } };
-const upgraded = validatePolicies(upgradeOldConditions(old).alerts.policies);
-assert.deepEqual(upgraded.map(p => p.when), ['is_dm',
-  String.raw`chat("Release Team", "Ops") and not (contains("no action") or regex("^ok\\b"))`,
-  '(True and not is_group and not mentions(me)) or (not True and is_group and not mentions(me)) or (not True and not is_group and mentions(me))']);
-assert.deepEqual(upgraded[1].chats, { 'Release Team': RELEASE });
-assert.equal(evaluate(compile(upgraded[1].when).ast, facts('Renamed', RELEASE, 'Dana', 'ok then'), upgraded[1].chats), false, 'regex escapes survive');
-assert.equal(evaluate(compile(upgraded[1].when).ast, facts('Renamed', RELEASE, 'Dana', 'prod down'), upgraded[1].chats), true);
-assert.equal(evaluate(compile(upgraded[2].when).ast, f), false, 'exactly one of: True and is_group are both true');
 
 // Editor helpers: what to complete at the caret, and the fuzzy chat match.
 assert.deepEqual(completionContext('chat("Rel', 9), { kind: 'string', from: 5, to: 9, query: 'Rel', call: 'chat' });
