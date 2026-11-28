@@ -1,11 +1,11 @@
-// The alert policy condition language: a small Python-flavoured boolean
-// expression over a message, for example
-//   chat("Release Team") and not contains("no action needed")
-//   mentions(me, "Dana Cohen") or (is_dm and !regex(r"^(ok|thanks)\b"))
+// The alert policy condition language: a small boolean expression over a message,
+// written like JavaScript/TypeScript, for example
+//   chat("Release Team") && !contains("no action needed")
+//   mentions(me, "Dana Cohen") || (is_dm && !regex("^(ok|thanks)\b"))
 //
-// Precedence is Python's, lowest first: or, and, not, == / != (chained as in
-// Python: a != b != c means a != b and b != c), |, ^, &. The C-style ||, && and !
-// are accepted too; ! binds tightest, like Python's ~. # starts a comment.
+// Precedence is JavaScript's, lowest first: ||, &&, |, ^, &, == and != (left to
+// right), then ! binds tightest. // starts a comment. In strings, \n \t \r \\ \" \'
+// are escapes and any other backslash is kept as written, so regex("\bok\b") works.
 //
 // Browser-safe with no imports: the dashboard loads this same file
 // (/policy-lang.mjs) for highlighting, completion and instant error messages.
@@ -19,11 +19,12 @@ export const FUNCTIONS = {
 export const NAMES = {
   is_dm: 'In a one-on-one chat',
   is_group: 'In a group or meeting chat',
-  True: 'Always true',
-  False: 'Always false',
+  true: 'Always true',
+  false: 'Always false',
 };
-const CONSTANTS = { True: true, False: false, true: true, false: false };
-const KEYWORDS = new Set(['and', 'or', 'not']);
+const CONSTANTS = { true: true, false: false };
+// Python's words for the operators get a pointer to the JavaScript spelling.
+const WORD_OPERATORS = { and: '&&', or: '||', not: '!' };
 const MAX_TEXT = 4000, MAX_DEPTH = 60, MAX_VALUE = 500;
 
 export const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/^@\s*/, '');
@@ -40,20 +41,19 @@ export class PolicySyntaxError extends Error {
 
 // ---- tokens ---------------------------------------------------------------------
 
-function readString(text, start, quoteAt, raw) {
-  const quote = text[quoteAt];
-  let i = quoteAt + 1, value = '';
+function readString(text, start) {
+  const quote = text[start];
+  let i = start + 1, value = '';
   while (i < text.length && text[i] !== quote && text[i] !== '\n') {
     if (text[i] === '\\' && i + 1 < text.length && text[i + 1] !== '\n') {
       const next = text[i + 1];
-      // Python: raw strings keep the backslash; unknown escapes keep it too.
-      if (raw) value += '\\' + next;
-      else value += { n: '\n', t: '\t', r: '\r', '\\': '\\', '"': '"', "'": "'" }[next] ?? '\\' + next;
+      // Unlike JavaScript, an unknown escape keeps its backslash, so regex escapes like \b and \d work.
+      value += { n: '\n', t: '\t', r: '\r', '\\': '\\', '"': '"', "'": "'" }[next] ?? '\\' + next;
       i += 2;
     } else value += text[i++];
   }
   const closed = text[i] === quote;
-  return { type: 'string', start, end: closed ? i + 1 : i, value, closed, raw, contentStart: quoteAt + 1 };
+  return { type: 'string', start, end: closed ? i + 1 : i, value, closed, contentStart: start + 1 };
 }
 
 /** Every token, including whitespace and comments, so the dashboard can redraw the exact text. */
@@ -63,15 +63,11 @@ export function tokenize(text) {
   while (i < text.length) {
     const start = i, c = text[i];
     if (/\s/.test(c)) { while (i < text.length && /\s/.test(text[i])) i++; tokens.push({ type: 'ws', start, end: i }); continue; }
-    if (c === '#') { while (i < text.length && text[i] !== '\n') i++; tokens.push({ type: 'comment', start, end: i }); continue; }
-    if (c === '"' || c === "'") { const token = readString(text, start, start, false); tokens.push(token); i = token.end; continue; }
+    if (text.startsWith('//', i)) { while (i < text.length && text[i] !== '\n') i++; tokens.push({ type: 'comment', start, end: i }); continue; }
+    if (c === '"' || c === "'") { const token = readString(text, start); tokens.push(token); i = token.end; continue; }
     if (/[A-Za-z_]/.test(c)) {
       while (i < text.length && /[A-Za-z0-9_]/.test(text[i])) i++;
-      const word = text.slice(start, i);
-      if ((word === 'r' || word === 'R') && (text[i] === '"' || text[i] === "'")) {
-        const token = readString(text, start, i, true); tokens.push(token); i = token.end; continue;
-      }
-      tokens.push({ type: 'name', start, end: i, text: word });
+      tokens.push({ type: 'name', start, end: i, text: text.slice(start, i) });
       continue;
     }
     const two = text.slice(i, i + 2);
@@ -84,6 +80,7 @@ export function tokenize(text) {
 }
 
 const significant = token => token.type !== 'ws' && token.type !== 'comment';
+const unexpected = token => `unexpected character "${token.text}"${token.text === '#' ? '; comments start with //' : ''}`;
 
 // Marks each token with the function whose parentheses contain it (call), and
 // what follows it, for highlighting, completion and renames.
@@ -92,7 +89,7 @@ function annotate(tokens) {
   let last = null;
   for (const token of tokens) {
     if (!significant(token)) { token.call = stack.at(-1) ?? null; continue; }
-    if (token.type === 'op' && token.text === '(') stack.push(last?.type === 'name' && !KEYWORDS.has(last.text) ? last.text : null);
+    if (token.type === 'op' && token.text === '(') stack.push(last?.type === 'name' ? last.text : null);
     else if (token.type === 'op' && token.text === ')') stack.pop();
     token.call = stack.at(-1) ?? null;
     if (last) last.next = token;
@@ -117,36 +114,30 @@ class Parser {
   }
   is(...values) {
     const token = this.peek();
-    return !!token && (token.type === 'op' || token.type === 'name') && values.includes(token.text);
+    return !!token && token.type === 'op' && values.includes(token.text);
   }
   nest(parse) {
     if (++this.depth > MAX_DEPTH) this.fail('the condition is nested too deeply');
     try { return parse(); } finally { this.depth--; }
   }
-  chain(type, operators, next) {
+  chain(type, operator, next) {
     const args = [next()];
-    while (this.is(...operators)) { this.take(); args.push(next()); }
+    while (this.is(operator)) { this.take(); args.push(next()); }
     return args.length > 1 ? { t: type, args } : args[0];
   }
-  expression() { return this.chain('or', ['or', '||'], () => this.and()); }
-  and() { return this.chain('and', ['and', '&&'], () => this.not()); }
-  not() {
-    if (!this.is('not')) return this.comparison();
-    this.take();
-    return { t: 'not', arg: this.nest(() => this.not()) };
-  }
-  comparison() {
-    const args = [this.bitOr()], ops = [];
-    while (this.is('==', '!=')) { ops.push(this.take().text); args.push(this.bitOr()); }
-    return ops.length ? { t: 'cmp', ops, args } : args[0];
-  }
-  bitOr() { return this.chain('or', ['|'], () => this.bitXor()); }
-  bitXor() {
-    let left = this.bitAnd();
-    while (this.is('^')) { this.take(); left = { t: 'xor', args: [left, this.bitAnd()] }; }
+  // Left to right: a != b != c is (a != b) != c, as in JavaScript.
+  binary(operators, next) {
+    let left = next();
+    while (this.is(...operators)) left = { t: this.take().text === '==' ? 'eq' : 'xor', args: [left, next()] };
     return left;
   }
-  bitAnd() { return this.chain('and', ['&'], () => this.unary()); }
+  // JavaScript's precedence, lowest first.
+  expression() { return this.chain('or', '||', () => this.and()); }
+  and() { return this.chain('and', '&&', () => this.bitOr()); }
+  bitOr() { return this.chain('or', '|', () => this.bitXor()); }
+  bitXor() { return this.binary(['^'], () => this.bitAnd()); }
+  bitAnd() { return this.chain('and', '&', () => this.equality()); }
+  equality() { return this.binary(['==', '!='], () => this.unary()); }
   unary() {
     if (!this.is('!')) return this.primary();
     this.take();
@@ -166,9 +157,9 @@ class Parser {
       if (!token.closed) this.fail('this text is missing its closing quote');
       this.fail('text in quotes goes inside a function, e.g. contains("…")');
     }
-    if (token.type === 'error') this.fail(`unexpected character "${token.text}"`);
+    if (token.type === 'error') this.fail(unexpected(token));
     if (token.type === 'op') this.fail(`unexpected "${token.text}"`);
-    if (KEYWORDS.has(token.text)) this.fail(`expected a condition before "${token.text}"`);
+    if (token.text in WORD_OPERATORS) this.fail(`write ${WORD_OPERATORS[token.text]} instead of "${token.text}"`);
     this.take();
     if (!this.is('(')) return { t: 'name', name: token.text, start: token.start, end: token.end };
     this.take();
@@ -179,7 +170,7 @@ class Parser {
       if (arg.type === 'string') {
         if (!arg.closed) this.fail('this text is missing its closing quote', arg);
         args.push({ t: 'str', value: arg.value, start: arg.start, end: arg.end });
-      } else if (arg.type === 'name' && !KEYWORDS.has(arg.text)) args.push({ t: 'name', name: arg.text, start: arg.start, end: arg.end });
+      } else if (arg.type === 'name') args.push({ t: 'name', name: arg.text, start: arg.start, end: arg.end });
       else this.fail('expected text in quotes', arg);
       this.take();
       if (this.is(',')) this.take();
@@ -224,7 +215,10 @@ export function compile(text) {
   const ast = parser.expression();
   if (parser.peek()) {
     const token = parser.peek();
-    parser.fail(token.type === 'op' && token.text === ')' ? 'this ")" has no matching "("' : `expected "and" or "or" before "${token.text ?? text.slice(token.start, token.end)}"`);
+    parser.fail(token.type === 'op' && token.text === ')' ? 'this ")" has no matching "("'
+      : token.type === 'error' ? unexpected(token)
+      : token.text in WORD_OPERATORS ? `write ${WORD_OPERATORS[token.text]} instead of "${token.text}"`
+      : `expected && or || before "${token.text ?? text.slice(token.start, token.end)}"`);
   }
   const chats = [], people = [];
   const fail = (message, node) => { throw new PolicySyntaxError(message, node.start, node.end, text); };
@@ -238,7 +232,7 @@ export function compile(text) {
   };
   const check = node => {
     switch (node.t) {
-      case 'or': case 'and': case 'xor': case 'cmp': node.args.forEach(check); return;
+      case 'or': case 'and': case 'xor': case 'eq': node.args.forEach(check); return;
       case 'not': check(node.arg); return;
       case 'name':
         if (node.name in CONSTANTS) { node.t = 'const'; node.value = CONSTANTS[node.name]; return; }
@@ -290,15 +284,7 @@ export function evaluate(node, facts, bindings = {}) {
     case 'and': return node.args.every(value);
     case 'not': return !value(node.arg);
     case 'xor': return value(node.args[0]) !== value(node.args[1]);
-    case 'cmp': {
-      let left = value(node.args[0]);
-      for (let k = 0; k < node.ops.length; k++) {
-        const right = value(node.args[k + 1]);
-        if ((node.ops[k] === '==') !== (left === right)) return false;
-        left = right;
-      }
-      return true;
-    }
+    case 'eq': return value(node.args[0]) === value(node.args[1]);
     case 'const': return node.value;
     case 'name': return node.name === 'is_dm' ? facts.kind === 'dm' : node.name === 'is_group' ? facts.kind === 'group' : false;
     case 'call':
@@ -338,14 +324,13 @@ export function renameChats(text, renames) {
   return out + text.slice(at);
 }
 
-/** Token classes for highlighting: kw, fn, name, ref (a chat or person), str, op, comment, bad. */
+/** Token classes for highlighting: fn, name, ref (a chat or person), str, op, comment, bad. */
 export function classify(text) {
   return tokenize(text).map(token => {
     let cls = token.type;
     if (token.type === 'name') {
       const called = token.next?.type === 'op' && token.next.text === '(';
-      cls = KEYWORDS.has(token.text) ? 'kw'
-        : called ? (token.text in FUNCTIONS ? 'fn' : 'bad')
+      cls = called ? (token.text in FUNCTIONS ? 'fn' : 'bad')
         : token.text in NAMES || token.text in CONSTANTS || (token.text === 'me' && token.call === 'mentions') ? 'name' : 'bad';
     } else if (token.type === 'string') cls = !token.closed ? 'bad' : token.call === 'chat' || token.call === 'mentions' ? 'ref' : 'str';
     else if (token.type === 'error') cls = 'bad';

@@ -25,21 +25,20 @@ assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Dan
 for (const text of ['ask guy about it', 'GUY, ping', '(guy)']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), ['My name'], text);
 for (const text of ['hey guys', 'Guyana trip', 'the guyline']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), [], text);
 
-// The language, with Python precedence: or < and < not < ==/!= (chained) < | < ^ < & < !.
+// The language, with JavaScript precedence: || < && < | < ^ < & < ==/!= (left to right) < !.
 const f = facts('Release Team', RELEASE, 'Dana', 'deployment finished, no action needed', [{ id: DANA, name: 'Dana' }, { id: ME, name: 'Guy' }]);
 const is = (text, expected, bindings) => assert.equal(evaluate(compile(text).ast, f, bindings), expected, text);
-is('True and not False', true);
-is('is_dm or is_group and False', false, 'and binds tighter than or');
-is('(is_dm or is_group) and True', true);
-is('not is_dm == is_group', true, 'not is looser than ==, as in Python');
-is('!is_dm == is_group', true, '! binds tightest');
+is('true && !false', true);
+is('is_dm || is_group && false', false, '&& binds tighter than ||');
+is('(is_dm || is_group) && true', true);
+is('!is_dm == is_group', true, '! binds tightest: (!is_dm) == is_group');
 is('!is_group != contains("deployment")', true);
-is('True != False != True', true, 'chained: True != False and False != True');
-is('True == True == False', false);
-is('True ^ True ^ True', true, '^ is left-to-right parity, as in Python');
-is('False | True & False', false, '& binds tighter than |');
-is('is_group && !is_dm || False', true, 'C-style spellings work too');
-is('is_group # a comment\n  and True', true);
+is('true != false != true', false, 'left to right: (true != false) != true');
+is('true == true == false', false);
+is('true ^ true ^ true', true, '^ is left-to-right parity');
+is('false | true & false', false, '& binds tighter than |');
+is('is_group & false == false', true, '== binds tighter than &, as in JavaScript: is_group & (false == false)');
+is('is_group // a comment\n  && true', true);
 // Chats match by Teams ID when bound, so a renamed group chat still matches; by name otherwise.
 is('chat("Old name")', true, { chats: { 'Old name': RELEASE } });
 is('chat("Release Team")', false, { chats: { 'Release Team': GROUP } });
@@ -47,7 +46,8 @@ is('chat("release team", "Other")', true);
 is('contains("no action")', true);
 is('contains("deploy")', false, 'whole words only');
 is('contains("nothing", "finished")', true, 'any of several');
-is(String.raw`regex(r"deploy(ed|ment)\b")`, true);
+is(String.raw`regex("deploy(ed|ment)\b")`, true, 'a backslash other than \n \t \r \\ \" \' is kept for the regex');
+is(String.raw`regex("needed\n")`, false, '\n is a newline, which the text does not have');
 is('regex("^DEPLOYMENT")', true, 'regex ignores case');
 // Mentions work as in Teams: a bound name is that person however the mention is labelled
 // ("@Dana" shortened from Dana Cohen); an unbound name needs the exact label.
@@ -67,21 +67,25 @@ assert.equal(evaluate(compile('mentions()').ast, facts('P', GROUP, 'Alex', 'hi')
 const error = text => { try { compile(text); } catch (e) { return `${e.where}: ${e.message}`; } assert.fail(`${text} compiled`); };
 assert.equal(error('is_dmm'), 'line 1, col 1: unknown name "is_dmm"; did you mean is_dm?');
 assert.equal(error('contians("x")'), 'line 1, col 1: unknown function "contians"; did you mean contains?');
-assert.equal(error('is_dm and'), 'line 1, col 10: expected a condition after this');
+assert.equal(error('is_dm &&'), 'line 1, col 9: expected a condition after this');
 assert.equal(error('(is_dm'), 'line 1, col 7: expected ")"');
-assert.equal(error('is_dm\n  and regex("(")'), 'line 2, col 13: invalid regex: missing )');
-assert.equal(error('contains("x") contains("y")'), 'line 1, col 15: expected "and" or "or" before "contains"');
+assert.equal(error('is_dm\n  && regex("(")'), 'line 2, col 12: invalid regex: missing )');
+assert.equal(error('contains("x") contains("y")'), 'line 1, col 15: expected && or || before "contains"');
 assert.equal(error('chat(me)'), 'line 1, col 6: chat(…) takes text in quotes; "me" only works in mentions(…)');
-assert.equal(error('is_dm == not is_group'), 'line 1, col 10: expected a condition before "not"', 'as in Python');
+// Python spellings point at the JavaScript ones.
+assert.equal(error('is_dm and is_group'), 'line 1, col 7: write && instead of "and"');
+assert.equal(error('not is_dm'), 'line 1, col 1: write ! instead of "not"');
+assert.equal(error('True'), 'line 1, col 1: unknown name "True"; did you mean true?');
+assert.equal(error('is_dm # note'), 'line 1, col 7: unexpected character "#"; comments start with //');
 assert.match(error('contains("open'), /missing its closing quote/);
 assert.match(error(''), /write a condition/);
 assert.match(error('"deploy"'), /goes inside a function/);
 
 // One alert at the shortest delay among matching policies; disabled ones don't count.
 const policies = validatePolicies([
-  { id: 'all', name: 'Everything later', delaySeconds: 600, when: 'True' },
-  { id: 'release', name: 'Release, not routine', delaySeconds: 60, when: 'chat("Release Team") and not contains("no action")', chats: { 'Release Team': RELEASE } },
-  { id: 'off', name: 'Disabled', enabled: false, delaySeconds: 0, when: 'True' },
+  { id: 'all', name: 'Everything later', delaySeconds: 600, when: 'true' },
+  { id: 'release', name: 'Release, not routine', delaySeconds: 60, when: 'chat("Release Team") && !contains("no action")', chats: { 'Release Team': RELEASE } },
+  { id: 'off', name: 'Disabled', enabled: false, delaySeconds: 0, when: 'true' },
 ]);
 assert.deepEqual(matchPolicies(policies, f), { matched: [{ id: 'all', name: 'Everything later', delaySeconds: 600 }], delaySeconds: 600 });
 assert.equal(matchPolicies(policies, facts('Release Team', RELEASE, 'Dana', 'prod is down')).delaySeconds, 60);
@@ -91,34 +95,34 @@ assert.deepEqual(matchPolicies([], f), { matched: [], delaySeconds: null });
 const bad = (when, extra = {}) => () => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when, ...extra }]);
 assert.throws(bad('regex("(")'), /^Error: Policy 1 \(X\): line 1, col 7: invalid regex/);
 assert.throws(bad({ type: 'dm' }), /condition must be text/);
-assert.throws(bad('True', { chats: { A: 5 } }), /chat names to Teams chat IDs/);
-assert.throws(bad('True', { people: ['x'] }), /names to Teams user IDs/);
-assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 1.5, when: 'True' }]), /whole number/);
-assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when: 'True' }, { id: 'x', name: 'Y', delaySeconds: 0, when: 'True' }]), /unique id/);
-assert.throws(bad('!'.repeat(100) + 'True'), /nested too deeply/);
+assert.throws(bad('true', { chats: { A: 5 } }), /chat names to Teams chat IDs/);
+assert.throws(bad('true', { people: ['x'] }), /names to Teams user IDs/);
+assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 1.5, when: 'true' }]), /whole number/);
+assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when: 'true' }, { id: 'x', name: 'Y', delaySeconds: 0, when: 'true' }]), /unique id/);
+assert.throws(bad('!'.repeat(100) + 'true'), /nested too deeply/);
 
 // Saving binds chat names to IDs; renamed chats show under their new names.
 const list = { chats: [{ id: RELEASE, name: 'Release Team' }, { id: 'm1', name: 'Teams meeting' }], otherChats: [{ id: 'm2', name: 'Teams meeting' }, { id: 'h1', name: 'Hidden chat' }],
   people: [{ id: DANA, name: 'Dana Cohen' }, { id: DANA_ABRAMS, name: 'Dana Abrams' }, { id: 'a1', name: 'Andrew Coe' }, { id: 'a2', name: 'Andrew Coe' }] };
 const [bound] = bindNames([{ id: 'p', name: 'P', delaySeconds: 0, people: { Left: 'old-person' },
-  when: 'chat("Release Team", "Teams meeting", "Gone", "Hidden chat") or mentions(me, "dana cohen", "Andrew Coe", "Newcomer", "Left")', chats: { Gone: 'old-id' } }], list);
+  when: 'chat("Release Team", "Teams meeting", "Gone", "Hidden chat") || mentions(me, "dana cohen", "Andrew Coe", "Newcomer", "Left")', chats: { Gone: 'old-id' } }], list);
 assert.deepEqual(bound.chats, { 'Release Team': RELEASE, Gone: 'old-id', 'Hidden chat': 'h1' }, 'unique names bind, cache-only chats too; shared names stay by name; earlier bindings survive');
 assert.deepEqual(bound.people, { 'dana cohen': DANA, Left: 'old-person' }, 'people bind the same way; shared and unseen names match by label');
 assert.equal(evaluate(compile(bound.when).ast, facts('P', GROUP, 'Alex', '@Dana hi', [{ id: DANA, name: 'Dana' }]), bound), true);
 assert.equal(evaluate(compile(bound.when).ast, facts('P', GROUP, 'Alex', '@Dana hi', [{ id: DANA_ABRAMS, name: 'Dana' }]), bound), false, 'Dana Abrams is not Dana Cohen');
 assert.equal(evaluate(compile(bound.when).ast, facts('P', GROUP, 'Alex', '@Newcomer hi', [{ id: 'n', name: 'Newcomer' }]), bound), true, 'a name not seen yet matches its exact label');
 const [renamed] = withCurrentChatNames([bound], { chats: [{ id: RELEASE, name: 'Releases' }] });
-assert.equal(renamed.when, 'chat("Releases", "Teams meeting", "Gone", "Hidden chat") or mentions(me, "dana cohen", "Andrew Coe", "Newcomer", "Left")');
+assert.equal(renamed.when, 'chat("Releases", "Teams meeting", "Gone", "Hidden chat") || mentions(me, "dana cohen", "Andrew Coe", "Newcomer", "Left")');
 assert.deepEqual(renamed.chats, { Releases: RELEASE, Gone: 'old-id', 'Hidden chat': 'h1' });
-assert.equal(renameChats('chat("A") or contains("A")', new Map([['A', 'B "x"']])), String.raw`chat("B \"x\"") or contains("A")`);
+assert.equal(renameChats('chat("A") || contains("A")', new Map([['A', 'B "x"']])), String.raw`chat("B \"x\"") || contains("A")`);
 
 // Editor helpers: what to complete at the caret, and the fuzzy chat match.
 assert.deepEqual(completionContext('chat("Rel', 9), { kind: 'string', from: 5, to: 9, query: 'Rel', call: 'chat' });
 assert.deepEqual(completionContext('mentions(me, ', 13), { kind: 'arg', from: 13, to: 13, query: '', call: 'mentions' });
 assert.equal(completionContext('is_d', 4).kind, 'name');
-assert.equal(completionContext('is_dm # chat("', 14), null, 'nothing inside comments');
+assert.equal(completionContext('is_dm // chat("', 15), null, 'nothing inside comments');
 assert.deepEqual(fuzzyMatch('rt', 'Release Team').indexes, [0, 8], 'word starts');
 assert(fuzzyMatch('team', 'Release Team').score > fuzzyMatch('rt', 'Release Team').score, 'substrings rank first');
 assert.equal(fuzzyMatch('xyz', 'Release Team'), null);
 
-console.log('Policies: defaults, Python precedence, chained comparisons, chats by ID, mentions by Teams user ID with an exact-label fallback, errors with positions, shortest delay, validation, chat and people binding and renames, completion passed.');
+console.log('Policies: defaults, JavaScript precedence, Python spellings pointed out, chats by ID, mentions by Teams user ID with an exact-label fallback, errors with positions, shortest delay, validation, chat and people binding and renames, completion passed.');

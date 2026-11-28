@@ -1,6 +1,6 @@
 // Alert policies (config alerts.policies). Each policy has a name, a delay and a
 // condition written in the policy language (policy-lang.mjs), e.g.
-//   chat("Release Team") and not contains("no action needed")
+//   chat("Release Team") && !contains("no action needed")
 // A message alerts when any enabled policy is true for it, once, after the
 // shortest delay among those policies. There is no specificity ranking:
 // exceptions are written with "not" instead. See AGENTS.md for the decisions.

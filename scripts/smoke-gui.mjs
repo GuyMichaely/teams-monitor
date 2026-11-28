@@ -78,16 +78,16 @@ try {
   assert.equal(initial.usingDefaults, true);
   assert.deepEqual(initial.policies.map(p => p.id), ['dms', 'mentions', 'name']);
   const before = await readFile(CONFIG_FILE, 'utf8');
-  const invalid = await json('/api/policies', 'PUT', { policies: [{ id: 'x', name: 'X', delaySeconds: 0, when: 'is_group and regex("(")' }] });
+  const invalid = await json('/api/policies', 'PUT', { policies: [{ id: 'x', name: 'X', delaySeconds: 0, when: 'is_group && regex("(")' }] });
   assert.equal(invalid.status, 400);
-  assert.equal(invalid.body.error, 'Policy 1 (X): line 1, col 20: invalid regex: missing )');
+  assert.equal(invalid.body.error, 'Policy 1 (X): line 1, col 19: invalid regex: missing )');
   assert.equal(await readFile(CONFIG_FILE, 'utf8'), before, 'an invalid save leaves the config alone');
   // As the monitor saves it: Teams' chat list and its cache (people with user IDs, my ID).
   const ME_GUID = '11111111-1111-1111-1111-111111111111', DANA_GUID = '22222222-2222-2222-2222-222222222222';
   const DANA_DM = `19:${ME_GUID}_${DANA_GUID}@unq.gbl.spaces`, DANA_ID = '8:orgid:' + DANA_GUID;
   saveChatList([{ name: 'Dana Cohen', threadId: DANA_DM }], { me: '8:orgid:' + ME_GUID,
     chats: [{ name: 'Standup', threadId: '19:meeting_x@thread.v2' }, { name: 'Dana Cohen', threadId: DANA_DM }], people: [{ id: '8:orgid:alex', name: 'Alex Smith' }] });
-  const mine = [{ id: 'later', name: 'Later', delaySeconds: 90, when: 'is_group and not contains("lunch")' },
+  const mine = [{ id: 'later', name: 'Later', delaySeconds: 90, when: 'is_group && !contains("lunch")' },
     { id: 'dana', name: 'Dana', delaySeconds: 30, when: 'mentions("Dana Cohen")' }];
   assert.equal((await json('/api/policies', 'PUT', { policies: mine })).status, 200);
   assert.deepEqual((await loadConfig()).alerts.policies, [mine[0], { ...mine[1], people: { 'Dana Cohen': DANA_ID } }], 'a DM contact binds to their user ID');

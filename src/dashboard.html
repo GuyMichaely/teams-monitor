@@ -74,10 +74,10 @@
   .code-input::placeholder { color: #5d6573; }
   .code-input:focus { outline: none; border-color: #2c6a98; }
   .code-ro { color: var(--muted); margin-top: 4px; font-size: 12.5px; }
-  .t-kw { color: #c792ea; } .t-fn { color: #82aaff; } .t-name { color: #f2c27b; } .t-ref { color: #7fd1b9; } .t-str { color: #c3e88d; }
+  .t-fn { color: #82aaff; } .t-name { color: #f2c27b; } .t-ref { color: #7fd1b9; } .t-str { color: #c3e88d; }
   .t-op { color: #89ddff; } .t-comment { color: #6b7280; font-style: italic; } .t-bad { color: #f07178; }
   .t-err { text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
-  .code-ro .t-kw, .code-ro .t-fn, .code-ro .t-name, .code-ro .t-ref, .code-ro .t-str, .code-ro .t-op { opacity: .85; }
+  .code-ro .t-fn, .code-ro .t-name, .code-ro .t-ref, .code-ro .t-str, .code-ro .t-op { opacity: .85; }
   .code-status { font-size: 12px; margin-top: 4px; } .code-status .warn { color: var(--warn); }
   .completions { position: absolute; z-index: 5; list-style: none; margin: 0; padding: 4px 0; min-width: 220px; max-width: min(460px, 100%); max-height: 260px; overflow-y: auto;
     background: #1b1f26; border: 1px solid #3a424e; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
@@ -322,7 +322,7 @@ function renderEvents() {
 
 const newId = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const POLICY_HINT = "A message alerts when any enabled policy matches it: once, after the shortest delay among those policies. Your own messages never alert.";
-const PLACEHOLDER = 'e.g. chat("Release Team") and not contains("no action needed")';
+const PLACEHOLDER = 'e.g. chat("Release Team") && !contains("no action needed")';
 
 // The condition language is shared with the server (src/policy-lang.mjs).
 let lang = null;
@@ -527,10 +527,10 @@ function syntaxHelp() {
   return el("details", { class: "syntax" }, el("summary", {}, "Condition syntax"),
     el("ul", {},
       ...Object.entries(lang.FUNCTIONS).map(([, fn]) => el("li", {}, code(fn.signature), " · " + fn.doc)),
-      ...Object.entries(lang.NAMES).filter(([name]) => name !== "False").map(([name, doc]) => el("li", {}, code(name), " · " + doc)),
-      el("li", {}, code("and  or  not"), " (also ", code("&&  ||  !"), "), ", code("== != ^ | &"), ", parentheses; ", code("#"), " starts a comment"),
-      el("li", {}, "Precedence is Python's, lowest first: or, and, not, == and != (chained, as in Python), |, ^, &. ", code("!"), " binds tightest."),
-      el("li", {}, "Strings use \"…\" or '…'; ", code('r"…"'), " keeps backslashes as written, handy for regex."),
+      ...Object.entries(lang.NAMES).filter(([name]) => name !== "false").map(([name, doc]) => el("li", {}, code(name), " · " + doc)),
+      el("li", {}, code("&&  ||  !"), ", ", code("== != ^ | &"), ", parentheses; ", code("//"), " starts a comment"),
+      el("li", {}, "Precedence is JavaScript's, lowest first: ||, &&, |, ^, &, == and != (left to right). ", code("!"), " binds tightest."),
+      el("li", {}, "Strings use \"…\" or '…'. A backslash other than ", code("\\n \\t \\\\ \\\""), " is kept as written, so ", code('regex("\\bok\\b")'), " works."),
       el("li", {}, "Tab accepts a suggestion; Ctrl+Space shows suggestions. Inside ", code('chat("…")'), " or ", code("mentions(…)"), ", type any part of a name."),
       el("li", {}, code('mentions("Name")'), " matches that person however Teams shows the mention (\"@Dana\" for Dana Cohen). A name not in your people list matches only a mention shown exactly that way.")));
 }

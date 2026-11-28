@@ -37,9 +37,9 @@ alerts:
 
 `alerts.policies` is a list; the dashboard's **Alert policies** panel edits it. Each policy has a name, a delay in seconds, an on/off switch and a condition written as a short expression:
 
-```python
-chat("Release Team") and not contains("no action needed")
-mentions(me, "Dana Cohen") or (is_dm and !regex(r"^(ok|thanks)\b"))
+```js
+chat("Release Team") && !contains("no action needed")
+mentions(me, "Dana Cohen") || (is_dm && !regex("^(ok|thanks)\b"))
 ```
 
 | Condition | True when |
@@ -49,9 +49,9 @@ mentions(me, "Dana Cohen") or (is_dm and !regex(r"^(ok|thanks)\b"))
 | `chat("Chat name", …)` | the message is in one of these chats |
 | `mentions(me, "Name", …)` | the message @mentions any of these people, matched by Teams user ID as Teams does ("@Dana" shortened from Dana Cohen is still her, never Dana Abrams); a name not in the people list matches only a mention shown exactly that way; `mentions()` is any mention |
 | `is_dm`, `is_group` | the chat is one-on-one, or a group/meeting chat |
-| `True`, `False` | always, never |
+| `true`, `false` | always, never |
 
-Operators: `and`, `or`, `not` (also `&&`, `||`, `!`), `==`, `!=`, `^`, `|`, `&`, parentheses, and `#` comments. Precedence is Python's, lowest first: `or`, `and`, `not`, `==`/`!=` (chained as in Python), `|`, `^`, `&`; `!` binds tightest. Strings take `"…"` or `'…'`; `r"…"` keeps backslashes as written. The editor highlights the syntax, explains errors with line and column, and completes with Tab: function names, then chats inside `chat("…")` (fuzzy: Teams' chat list in Teams' order, then, below a separator, chats only Teams' cache knows) and people inside `mentions(…)`.
+It is written like JavaScript/TypeScript: `&&`, `||`, `!`, `==`, `!=`, `^`, `|`, `&`, parentheses, and `//` comments, with JavaScript's precedence, lowest first: `||`, `&&`, `|`, `^`, `&`, `==`/`!=` (left to right), then `!` binds tightest. Strings take `"…"` or `'…'`; `\n \t \r \\ \" \'` are escapes and any other backslash is kept as written, so `regex("\bok\b")` works. Python's `and`/`or`/`not`/`True` are errors that point at the JavaScript spelling. The editor highlights the syntax, explains errors with line and column, and completes with Tab: function names, then chats inside `chat("…")` (fuzzy: Teams' chat list in Teams' order, then, below a separator, chats only Teams' cache knows) and people inside `mentions(…)`.
 
 ```yaml
 alerts:
@@ -59,11 +59,11 @@ alerts:
     - id: release
       name: Release chatter, later
       delaySeconds: 300
-      when: chat("Release Team") and not contains("no action needed")
+      when: chat("Release Team") && !contains("no action needed")
       chats: { Release Team: "19:…@thread.v2" }   # written by the dashboard on save
 ```
 
-A message alerts when **any** enabled policy matches it: once, after the **shortest** delay among the matching policies. There is no priority between policies; exceptions go inside a condition with **not**. A delayed alert is sent when due even if I read the message meanwhile; stopping the monitor cancels alerts that aren't due yet (logged, never resent). My own messages never alert, whatever the policies say.
+A message alerts when **any** enabled policy matches it: once, after the **shortest** delay among the matching policies. There is no priority between policies; exceptions go inside a condition with **!**. A delayed alert is sent when due even if I read the message meanwhile; stopping the monitor cancels alerts that aren't due yet (logged, never resent). My own messages never alert, whatever the policies say.
 
 Saving binds each `chat("Name")` to Teams' chat ID (`chats`), so a renamed chat keeps matching and the editor shows its new name; a name several chats share, or one not in the list, matches by name. It binds each `mentions("Name")` to a Teams user ID (`people`) the same way; a name the people list doesn't have, or shares between several people, matches only the exact mention label, and the editor warns about it. Completion uses `data/chats.json`: the full Teams chat list in Teams' order (most recent first); chats only Teams' local cache knows (hidden and meeting chats, newest first; channels are left out); people with their user IDs (DM contacts first, then everyone in Teams' cached chats and messages); and my own user ID. The monitor loads it on its first run and when **Reload chat list** is clicked on the dashboard's **Setup** tab, and moves chats it sees unread while polling to the top. Polling waits while the list loads; a reload can be cancelled, keeping the old list. **Try a message** updates as you type and shows which policies a sample message (chat, text, and mentions such as `me, Dana Cohen`) would match, including an unsaved edit.
 
