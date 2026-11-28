@@ -7,7 +7,7 @@
 
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import { DATA_DIR, ROOT } from "./local-paths.mjs";
@@ -21,7 +21,7 @@ import { resolveFcmConfig } from "./fcm-config.mjs";
 import { supervisorStatus } from "./supervisor-status.mjs";
 import { processRunId } from "./process-diagnostics.mjs";
 import { authOk, logDiagnostic, tokenMatches } from "./gui-diagnostics.mjs";
-import { TUNNEL_HOST, TUNNEL_NAME } from "./tunnel-config.mjs";
+import { TUNNEL_CONFIG, TUNNEL_TOKEN_ENV, tunnelConfigText } from "./tunnel-config.mjs";
 import { DASHBOARD_PAGE } from "./dashboard-page.mjs";
 import { bindNames, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, validatePolicies, withCurrentChatNames } from "./policies.mjs";
 import { normalize } from "./rules.mjs";
@@ -82,12 +82,13 @@ function startOrchestrator() {
   } finally { closeSync(out); }
 }
 
-// ---- tunnel (the existing named Cloudflare tunnel; never created or edited here) ----
+// ---- tunnel (the existing Cloudflare tunnel, run by token; never created or edited here) ----
 
+// This install's cloudflared is the one started with this install's settings file.
 function tunnelProcesses() {
   if (process.platform !== "win32") return [];
   const command = "$p = Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" | " +
-    `Where-Object { $_.CommandLine -match '(?i)tunnel\\s+run' -and $_.CommandLine -match '(?i)${TUNNEL_NAME}' } | ` +
+    `Where-Object { $_.CommandLine -match '(?i)tunnel\\s+run' -and $_.CommandLine.Contains('${TUNNEL_CONFIG.replace(/'/g, "''")}') } | ` +
     "Select-Object ProcessId; if ($p) { $p | ConvertTo-Json -Compress }";
   try {
     const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", windowsHide: true }).trim();
@@ -99,7 +100,7 @@ function tunnelProcesses() {
 
 const tunnelStatus = () => {
   const pids = tunnelProcesses();
-  return { running: pids.length > 0, pids, name: TUNNEL_NAME, hostname: TUNNEL_HOST };
+  return { running: pids.length > 0, pids };
 };
 
 function resolveCloudflared() {
@@ -112,13 +113,18 @@ function resolveCloudflared() {
   throw httpError(500, "cloudflared.exe not found; install it or set CLOUDFLARED_EXE");
 }
 
-function startTunnel() {
+function startTunnel(port) {
   const current = tunnelStatus();
   if (current.running) throw httpError(409, `already running (pid ${current.pids.join(", ")})`);
+  const token = process.env[TUNNEL_TOKEN_ENV];
+  if (!token) throw httpError(500, `${TUNNEL_TOKEN_ENV} is missing from .env`);
+  writeFileSync(TUNNEL_CONFIG, tunnelConfigText(port));
   const out = openSync(TUNNEL_OUT_LOG, "a"), err = openSync(TUNNEL_LOG, "a");
   let child;
   try {
-    child = spawn(resolveCloudflared(), ["tunnel", "run", TUNNEL_NAME], { detached: true, stdio: ["ignore", out, err], cwd: ROOT, windowsHide: true });
+    // The token goes through the environment, not the command line other processes can read.
+    child = spawn(resolveCloudflared(), ["--config", TUNNEL_CONFIG, "tunnel", "run"],
+      { detached: true, stdio: ["ignore", out, err], cwd: ROOT, windowsHide: true, env: { ...process.env, [TUNNEL_TOKEN_ENV]: token } });
   } finally { closeSync(out); closeSync(err); }
   child.on("error", () => {});
   child.unref();
@@ -411,7 +417,7 @@ async function route(req, res, url, { token, config }) {
   }
 
   if (method === "GET" && path === "/api/tunnel/status") return sendJson(res, 200, tunnelStatus());
-  if (method === "POST" && path === "/api/tunnel/start") return sendJson(res, 200, { ok: true, ...startTunnel() });
+  if (method === "POST" && path === "/api/tunnel/start") return sendJson(res, 200, { ok: true, ...startTunnel(config?.gui?.port ?? 8090) });
   if (method === "POST" && path === "/api/tunnel/stop") return sendJson(res, 200, { ok: true, ...stopTunnel() });
 
   return sendJson(res, 404, { ok: false, error: "not found" });

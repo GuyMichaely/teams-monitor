@@ -14,7 +14,7 @@ The previous agentic system (LLM policy, scheduling, presence, Cloudflare Worker
 
 - Windows with the new Teams desktop client (`ms-teams.exe`).
 - Bun 1.4+. No npm dependencies.
-- An existing Cloudflare Tunnel named `teams-gui` for the phone's WebSocket and remote dashboard.
+- The existing Cloudflare Tunnel (`teams-gui`) for the phone's WebSocket and remote dashboard, run by its token: `TUNNEL_TOKEN` in `.env` (`cloudflared tunnel token <tunnel>` prints it). The PC holds nothing else of Cloudflare's: the public address is a DNS record in Cloudflare that points at the tunnel.
 - `.env` with `GUI_TOKEN` (dashboard/API/WebSocket auth).
 - For FCM: `config/fcm-service-account.json` (Firebase service account).
 
