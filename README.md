@@ -39,7 +39,7 @@ alerts:
 
 ```js
 chat("Release Team") && !contains("no action needed")
-mentions(me, "Dana Cohen") || (is_dm && !regex("^(ok|thanks)\b"))
+mentions(me, Dana Cohen) || (is_dm && !regex("^(ok|thanks)\b"))
 ```
 
 | Condition | True when |
@@ -47,7 +47,7 @@ mentions(me, "Dana Cohen") || (is_dm && !regex("^(ok|thanks)\b"))
 | `contains("word or phrase", …)` | the text contains any of them as whole words or phrases, any case |
 | `regex("pattern")` | the text matches the regular expression, any case |
 | `chat("Chat name", …)` | the message is in one of these chats |
-| `mentions(me, "Name", …)` | the message @mentions any of these people, matched by Teams user ID as Teams does ("@Dana" shortened from Dana Cohen is still her, never Dana Abrams); a name not in the people list matches only a mention shown exactly that way; `mentions()` is any mention |
+| `mentions(me, Name, …)` | the message @mentions any of these people, matched by Teams user ID as Teams does ("@Dana" shortened from Dana Cohen is still her, never Dana Abrams); a name not in the people list matches only a mention shown exactly that way; `mentions()` is any mention. Names need no quotes, except one with a comma or parentheses: `mentions("Snow, Sikitia R (DOR)")` |
 | `is_dm`, `is_group` | the chat is one-on-one, or a group/meeting chat |
 | `true`, `false` | always, never; a number works too: `0` is false, any other number is true |
 

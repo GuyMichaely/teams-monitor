@@ -185,7 +185,6 @@
       <button id="reloadChats" class="reload"><span class="idle">Reload chat list</span><span class="busy">Reloading chat list…</span><span class="cancel">Cancel, keep current list</span></button>
     </div>
     <div class="value" id="chatListState" style="margin-top:6px">Loading…</div>
-    <div class="hint" style="margin-top:4px">The chats offered when a policy picks chats, in Teams' order. Reloading opens Teams' full chat list, which takes several seconds; polling waits until it finishes. Cancelling keeps the current list. Chats that become unread while polling are added and moved to the top automatically.</div>
     <details style="margin-top:10px">
       <summary id="chatListSummary">Show chats</summary>
       <ul class="chat-list" id="chatListItems"></ul>
@@ -409,7 +408,7 @@ function completionItems(context) {
     return listed.length && others.length ? [...listed, { separator: true, label: "Not in Teams' chat list" }, ...others] : [...listed, ...others];
   }
   if (context.call === "mentions")
-    return ranked([...(context.kind === "arg" ? [me] : []), ...(chatList.people || []).map(person => ({ label: person.name, detail: "", value: person.name }))], context.query);
+    return ranked([...(context.kind === "arg" || context.bare ? [me] : []), ...(chatList.people || []).map(person => ({ label: person.name, detail: "", value: person.name }))], context.query);
   return [];
 }
 
@@ -482,7 +481,8 @@ function conditionEditor(draft, onChange) {
       replace(from, to, body, item.fn === "mentions" ? body.length - 1 : body.length - 2);
       return item.fn === "chat" || item.fn === "mentions" ? open(true) : close();
     }
-    replace(from, to, item.insert ?? lang.quote(item.value));
+    // Names in mentions(…) go in without quotes unless they need them.
+    replace(from, to, item.insert ?? (context.call === "mentions" ? lang.mentionArg(item.value) : lang.quote(item.value)));
     close();
   }
   function changed() {
@@ -533,7 +533,7 @@ function syntaxHelp() {
       el("li", {}, "Precedence is JavaScript's, lowest first: ||, &&, |, ^, &, == and != (left to right). ", code("!"), " binds tightest."),
       el("li", {}, "Strings use \"…\" or '…'. A backslash other than ", code("\\n \\t \\\\ \\\""), " is kept as written, so ", code('regex("\\bok\\b")'), " works."),
       el("li", {}, "Tab accepts a suggestion; Ctrl+Space shows suggestions. Inside ", code('chat("…")'), " or ", code("mentions(…)"), ", type any part of a name."),
-      el("li", {}, code('mentions("Name")'), " matches that person however Teams shows the mention (\"@Dana\" for Dana Cohen). A name not in your people list matches only a mention shown exactly that way.")));
+      el("li", {}, code("mentions(Name)"), " matches that person however Teams shows the mention (\"@Dana\" for Dana Cohen). Quote a name with a comma or parentheses. A name not in your people list matches only a mention shown exactly that way.")));
 }
 
 // Only whitespace or comments: nothing written yet.

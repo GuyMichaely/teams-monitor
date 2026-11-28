@@ -1,7 +1,7 @@
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
 import { bindNames, DEFAULT_POLICIES, matchPolicies, messageFacts, validatePolicies, withCurrentChatNames } from '../src/policies.mjs';
-import { compile, completionContext, evaluate, fuzzyMatch, renameChats } from '../src/policy-lang.mjs';
+import { compile, completionContext, evaluate, fuzzyMatch, mentionArg, renameChats } from '../src/policy-lang.mjs';
 
 const me = ['Guy Michaely', 'Guy'], ME = '8:orgid:guy', DANA = '8:orgid:dana', DANA_ABRAMS = '8:orgid:dana-a';
 const DM = '19:a_b@unq.gbl.spaces', GROUP = '19:x@thread.v2', RELEASE = '19:release@thread.v2';
@@ -62,6 +62,14 @@ is('mentions("Dana Cohen")', false);
 is('mentions("dana")', true);
 is('mentions("Alex")', false);
 is('mentions()', true);
+// Names in mentions(…) need no quotes; a name with a comma or parentheses does.
+is('mentions(Dana Cohen)', true, dana);
+is('mentions( Dana Cohen , Alex)', true, dana);
+is('mentions(Alex) || mentions(me)', true);
+assert.deepEqual(compile('mentions(me, Dana Cohen, "Snow, Sikitia R (DOR)", Bob // later\n)').people, ['Dana Cohen', 'Snow, Sikitia R (DOR)', 'Bob']);
+assert.equal(mentionArg('Dana Cohen'), 'Dana Cohen');
+assert.equal(mentionArg('Snow, Sikitia R (DOR)'), '"Snow, Sikitia R (DOR)"');
+assert.equal(mentionArg('me'), '"me"', 'a person named "me" is not me');
 const labelOnly = facts('P', GROUP, 'Alex', '@Dana Cohen hi', ['Dana Cohen']);
 assert.equal(evaluate(compile('mentions("Dana Cohen")').ast, labelOnly, dana), true, 'a mention without a user ID falls back to its exact label');
 assert.equal(evaluate(compile('mentions()').ast, facts('P', GROUP, 'Alex', 'hi')), false);
@@ -79,6 +87,8 @@ assert.equal(error('chat(me)'), 'line 1, col 6: chat(…) takes text in quotes; 
 assert.equal(error('is_dm and is_group'), 'line 1, col 7: expected && or || before "and"');
 assert.equal(error('is_dm # note'), 'line 1, col 7: expected && or || before "#"');
 assert.match(error('contains("open'), /missing its closing quote/);
+assert.equal(error('mentions(Snow, Sikitia R (DOR))'), 'line 1, col 16: a name with parentheses or a comma needs quotes, e.g. "Snow, Sikitia R (DOR)"');
+assert.equal(error('chat(Release)'), 'line 1, col 6: chat(…) takes text in quotes', 'only mentions(…) takes bare names');
 assert.match(error(''), /write a condition/);
 assert.match(error('"deploy"'), /goes inside a function/);
 
@@ -120,6 +130,7 @@ assert.equal(renameChats('chat("A") || contains("A")', new Map([['A', 'B "x"']])
 // Editor helpers: what to complete at the caret, and the fuzzy chat match.
 assert.deepEqual(completionContext('chat("Rel', 9), { kind: 'string', from: 5, to: 9, query: 'Rel', call: 'chat' });
 assert.deepEqual(completionContext('mentions(me, ', 13), { kind: 'arg', from: 13, to: 13, query: '', call: 'mentions' });
+assert.deepEqual(completionContext('mentions(me, Dan', 16), { kind: 'string', from: 13, to: 16, query: 'Dan', call: 'mentions', bare: true });
 assert.equal(completionContext('is_d', 4).kind, 'name');
 assert.equal(completionContext('is_dm // chat("', 15), null, 'nothing inside comments');
 assert.deepEqual(fuzzyMatch('rt', 'Release Team').indexes, [0, 8], 'word starts');

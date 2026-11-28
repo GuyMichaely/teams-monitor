@@ -15,7 +15,7 @@ export const FUNCTIONS = {
   contains: { signature: 'contains("word or phrase", …)', doc: 'The text contains any of these whole words or phrases, in any case' },
   regex: { signature: 'regex("pattern")', doc: 'The text matches this regular expression, in any case' },
   chat: { signature: 'chat("Chat name", …)', doc: 'The message is in one of these chats' },
-  mentions: { signature: 'mentions(me, "Name", …)', doc: 'The message @mentions any of these people, however Teams shortens the name; mentions() is any mention' },
+  mentions: { signature: 'mentions(me, Name, …)', doc: 'The message @mentions any of these people, however Teams shortens the name; mentions() is any mention. Quote a name with a comma or parentheses' },
 };
 export const NAMES = {
   is_dm: 'In a one-on-one chat',
@@ -58,28 +58,46 @@ function readString(text, start) {
 /** Every token, including whitespace and comments, so the dashboard can redraw the exact text. */
 export function tokenize(text) {
   const tokens = [];
-  let i = 0;
+  // Which calls' parentheses we are in, and the last token that isn't whitespace or a comment.
+  const calls = [];
+  let i = 0, last = null;
+  const push = token => {
+    tokens.push(token);
+    if (token.type === 'ws' || token.type === 'comment') return;
+    if (token.type === 'op' && token.text === '(') calls.push(last?.type === 'name' ? last.text : null);
+    if (token.type === 'op' && token.text === ')') calls.pop();
+    last = token;
+  };
   while (i < text.length) {
     const start = i, c = text[i];
-    if (/\s/.test(c)) { while (i < text.length && /\s/.test(text[i])) i++; tokens.push({ type: 'ws', start, end: i }); continue; }
-    if (text.startsWith('//', i)) { while (i < text.length && text[i] !== '\n') i++; tokens.push({ type: 'comment', start, end: i }); continue; }
-    if (c === '"' || c === "'") { const token = readString(text, start); tokens.push(token); i = token.end; continue; }
+    if (/\s/.test(c)) { while (i < text.length && /\s/.test(text[i])) i++; push({ type: 'ws', start, end: i }); continue; }
+    if (text.startsWith('//', i)) { while (i < text.length && text[i] !== '\n') i++; push({ type: 'comment', start, end: i }); continue; }
+    // mentions(…) takes names without quotes: an argument runs to the next "," or ")".
+    // A name containing one of those (or a quote at its start) needs quotes.
+    if (calls.at(-1) === 'mentions' && last?.type === 'op' && (last.text === '(' || last.text === ',') && !'"\'),'.includes(c)) {
+      while (i < text.length && !',()\n'.includes(text[i]) && !text.startsWith('//', i)) i++;
+      while (i > start && /\s/.test(text[i - 1])) i--;
+      const value = text.slice(start, i);
+      push(value === 'me' ? { type: 'name', start, end: i, text: value } : { type: 'string', start, end: i, value, closed: true, bare: true, contentStart: start });
+      continue;
+    }
+    if (c === '"' || c === "'") { const token = readString(text, start); push(token); i = token.end; continue; }
     if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(text[i + 1] ?? ''))) {
       while (i < text.length && /[0-9]/.test(text[i])) i++;
       if (text[i] === '.') { i++; while (i < text.length && /[0-9]/.test(text[i])) i++; }
-      tokens.push({ type: 'number', start, end: i, text: text.slice(start, i) });
+      push({ type: 'number', start, end: i, text: text.slice(start, i) });
       continue;
     }
     if (/[A-Za-z_]/.test(c)) {
       while (i < text.length && /[A-Za-z0-9_]/.test(text[i])) i++;
-      tokens.push({ type: 'name', start, end: i, text: text.slice(start, i) });
+      push({ type: 'name', start, end: i, text: text.slice(start, i) });
       continue;
     }
     const two = text.slice(i, i + 2);
     const op = ['||', '&&', '==', '!='].includes(two) ? two : '!|&^(),'.includes(c) ? c : null;
-    if (op) { i += op.length; tokens.push({ type: 'op', start, end: i, text: op }); continue; }
+    if (op) { i += op.length; push({ type: 'op', start, end: i, text: op }); continue; }
     i++;
-    tokens.push({ type: 'error', start, end: i, text: c });
+    push({ type: 'error', start, end: i, text: c });
   }
   return annotate(tokens);
 }
@@ -174,6 +192,7 @@ class Parser {
       if (arg.type === 'string') {
         if (!arg.closed) this.fail('this text is missing its closing quote', arg);
         args.push({ t: 'str', value: arg.value, start: arg.start, end: arg.end });
+        if (arg.bare && this.tokens[this.i + 1]?.text === '(') this.fail('a name with parentheses or a comma needs quotes, e.g. "Snow, Sikitia R (DOR)"', arg);
       } else if (arg.type === 'name') args.push({ t: 'name', name: arg.text, start: arg.start, end: arg.end });
       else this.fail('expected text in quotes', arg);
       this.take();
@@ -314,6 +333,13 @@ export function evaluate(node, facts, bindings = {}) {
 
 export const quote = value => '"' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 
+/** A name for mentions(…): bare when it reads back the same, quoted otherwise. */
+export function mentionArg(name) {
+  const value = String(name);
+  const bare = value === value.trim() && value && value !== 'me' && !/[,()\n]|\/\/|^["']/.test(value);
+  return bare ? value : quote(value);
+}
+
 /** Rewrite chat("old") arguments to new names (Map old -> new), keeping everything else. */
 export function renameChats(text, renames) {
   let out = '', at = 0;
@@ -355,8 +381,8 @@ export function completionContext(text, caret) {
     if (token.type === 'comment' && token.start < caret && caret <= token.end) return null;
     if (token.type === 'name' && token.start < caret && caret <= token.end)
       return { kind: 'name', from: token.start, to: token.end, query: text.slice(token.start, caret), call: token.call };
-    if (token.type === 'string' && caret >= token.contentStart && (caret < token.end || (!token.closed && caret <= token.end)))
-      return { kind: 'string', from: token.start, to: token.end, query: text.slice(token.contentStart, caret), call: token.call };
+    if (token.type === 'string' && caret >= token.contentStart && (caret < token.end || ((!token.closed || token.bare) && caret <= token.end)))
+      return { kind: 'string', from: token.start, to: token.end, query: text.slice(token.contentStart, caret), call: token.call, ...(token.bare && { bare: true }) };
     if (significant(token) && token.end <= caret) before = token;
   }
   if (before?.type === 'op' && (before.text === '(' || before.text === ',') && (before.call === 'chat' || before.call === 'mentions'))
