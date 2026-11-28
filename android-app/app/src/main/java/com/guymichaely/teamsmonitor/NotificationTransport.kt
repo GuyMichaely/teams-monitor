@@ -24,10 +24,6 @@ object NotificationTransport {
 
     fun sync(context: Context) {
         val app = context.applicationContext
-        if (RunControl.isStopped(app)) {
-            AppLog.event(app, "control_sync_skipped", "reason=stopped")
-            return
-        }
         schedulePeriodic(app)
         val prefs = Prefs(app)
         if (prefs.serverUrl.isBlank()) {
@@ -66,7 +62,6 @@ object NotificationTransport {
     /** Blocking form for WorkManager. Direct path first, Worker fallback second. */
     fun syncBlocking(context: Context): Boolean {
         val app = context.applicationContext
-        if (RunControl.isStopped(app)) return false
         val initial = Prefs(app)
         if (initial.serverUrl.isNotBlank()) {
             try {
@@ -104,7 +99,6 @@ object NotificationTransport {
     }
 
     fun schedulePeriodic(context: Context) {
-        if (RunControl.isStopped(context)) return
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()

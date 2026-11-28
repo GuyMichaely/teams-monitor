@@ -30,6 +30,12 @@ try {
   assert.equal(page, DASHBOARD_PAGE);
   new Function(page.match(/<script>([\s\S]*?)<\/script>/)[1]);
   // The dashboard loads the policy language from the server without a token.
+  const download = await fetch(base + '/app-debug.apk', { redirect: 'manual' });
+  assert.equal(download.status, 200, 'the download link is a public page, no token');
+  assert.match(download.headers.get('content-type'), /text\/html/);
+  const downloadPage = await download.text();
+  assert.match(downloadPage, /http-equiv="refresh" content="1;url=https:\/\/github\.com\/GuyMichaely\/teams-monitor\/releases\/download\/android-mvp-latest\/teams-monitor-mvp\.apk"/);
+  assert(!downloadPage.includes('{{'), 'every placeholder filled');
   const language = await fetch(base + '/policy-lang.mjs');
   assert.match(language.headers.get('content-type'), /javascript/);
   assert.match(await language.text(), /export function compile/);

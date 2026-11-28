@@ -11,7 +11,7 @@ The `stream` product flavor builds two apps that install side by side:
 | `prod` | `com.guymichaely.teamsmonitor` | TM, blue | `main` | `android-latest` / `teams-monitor.apk` |
 | `mvp` | `com.guymichaely.teamsmonitor.mvp` | TM MVP, orange | `mvp` | `android-mvp-latest` / `teams-monitor-mvp.apk` |
 
-Both use the same server address and neither checks which PC stack it is talking to; only one stack runs at a time. When switching stacks, press **Kill** on the other app's main screen, then open the matching app (press **Start** there if it was killed): its sync posts its FCM registration to the running PC. Kill is entirely inside the app, with no protocol change: it cancels the app's background work, stops the WebSocket service, and drops any FCM message that still wakes it, until **Start**. Opening a killed app only to look at it keeps it killed, so it does not take FCM away from the other app. Android's Force stop does the same job, and is how to stop prod's TM until it has Kill too.
+Both use the same server address and neither checks which PC stack it is talking to; only one stack runs at a time. When switching stacks, press **Kill** on the other app's main screen, then open the matching app (press **Start** there if it was killed): its sync posts its FCM registration to the running PC. Kill is entirely inside the app, with no protocol change and no setting of its own: it switches off the app's FCM receiver (so an FCM message cannot even start the process; it is lost, which is fine because the other app is the active one), cancels the background work, stops the WebSocket service and ends the process. Android keeps the receiver switched off, and that is the killed state. Opening a killed app shows a Killed banner and does not sync, so looking at it does not take FCM away from the other app; **Start** switches FCM back on and syncs. Android's Force stop does the same job, and is how to stop prod's TM until it has Kill too.
 
 ## What it does
 
@@ -86,13 +86,13 @@ The app still contains the heartbeat/tunnel incident code, at its default policy
 
 ## Diagnostics
 
-The log is meant for an agent debugging delivery. It lives in app-private `files/logs/`, one file per UTC day (`yyyy-MM-dd.log`, lines `timestamp | event | details`), kept 30 days like the PC's run logs, and 10 MB in total (oldest days go first; a single runaway day keeps its newest half). It records service and WebSocket lifecycle, FID registration and sync, control sync, Kill/Start and messages dropped while killed, every FCM receipt (alert ID, message ID, original/delivered priority, FCM sent time vs receipt, PC send time, network/screen/idle/battery state), dispatch, notification and alarm decisions with reasons, and crashes with their stack trace. Message text is never logged, only lengths and the `alertId`, which matches the PC's event log. Tokens are redacted.
+The log is meant for an agent debugging delivery. It lives in app-private `files/logs/`, one file per UTC day (`yyyy-MM-dd.log`, lines `timestamp | event | details`), kept 30 days like the PC's run logs, and 10 MB in total (oldest days go first; a single runaway day keeps its newest half). It records service and WebSocket lifecycle, FID registration and sync, control sync, Kill/Start, every FCM receipt (alert ID, message ID, original/delivered priority, FCM sent time vs receipt, PC send time, network/screen/idle/battery state), dispatch, notification and alarm decisions with reasons, and crashes with their stack trace. Message text is never logged, only lengths and the `alertId`, which matches the PC's event log. Tokens are redacted.
 
 - **Copy** puts a report on the clipboard: app and device state plus the last 24 hours (at most 200,000 characters, newest kept).
 - **Export** shares the same report with all retained days as a `.txt` file (Android's share sheet; the target gets read access to that file only).
 - **Clear log** deletes every log file after a confirmation.
 
-The report header has the package and version, device and Android version, Kill state, server and transport state, FID and sync times, network, battery optimization, background restriction and standby bucket, notification permission, channels and DND state, the alert settings, and Android's record of recent process exits (low memory, crash, user stop, …), which explains silent gaps. The main screen shows a one-line summary (events, days, size, oldest entry).
+The report header has the package and version, device and Android version, Kill state, killed state, server and transport state, FID and sync times, network, battery optimization, background restriction and standby bucket, notification permission, channels and DND state, the alert settings, and Android's record of recent process exits (low memory, crash, user stop, …), which explains silent gaps. The main screen shows a one-line summary (events, days, size, oldest entry).
 
 ## Settings
 
@@ -100,7 +100,7 @@ Switches and the volume apply immediately (releasing the volume slider plays a s
 
 - Connection: server address (`https://` is added; only HTTPS) and access token (with Show token).
 - Alerts: Alarm active, Alarm while screen on, Show notification, Volume, Alarm duration (1 to 300 seconds). The alarm uses the phone's alarm sound.
-- Battery optimization: shows whether the app is unrestricted, with a button for Android's prompt or list.
+- Battery optimization: shows whether the app is unrestricted (exempt from battery optimization). The button asks Android for the exemption; once granted, it opens this app's App info, because Android lets apps request the exemption but only its settings can turn it off (App info > Battery).
 
 The main screen's **Test alarm** button uses the current alarm settings and becomes **Stop alarm** while the sound is playing.
 
@@ -115,7 +115,7 @@ Repository Actions secrets:
 - `ANDROID_DEBUG_KEYSTORE_BASE64`: base64 of the existing local debug signing key, shared by both apps. Publishing is skipped without it; do not substitute a new key for an existing installation.
 - `FIREBASE_GOOGLE_SERVICES_JSON_BASE64` (prod) and `FIREBASE_GOOGLE_SERVICES_JSON_MVP_BASE64` (MVP): base64 of `app/google-services.json`. Both apps are registered in the same Firebase project, so the PC's service account sends to either; the MVP file lists both packages. Without it, the APK builds but cannot initialize Firebase/FCM.
 
-The PC service-account private key is not needed in the APK or this workflow. The dashboard's `/app-debug.apk` redirects to the GitHub release APK of the stack serving it (the MVP dashboard to the MVP app), independently of local builds.
+The PC service-account private key is not needed in the APK or this workflow. The dashboard's `/app-debug.apk` is a public page with install steps that starts the download of the GitHub release APK of the stack serving it (the MVP dashboard to the MVP app), independently of local builds.
 
 ## Local build and install
 
@@ -132,7 +132,7 @@ Debug output:
 app\build\outputs\apk\mvp\debug\app-mvp-debug.apk
 ```
 
-The GUI's `/app-debug.apk` URL always downloads the GitHub release, not this local output. Use USB installation below to test a local build.
+The GUI's `/app-debug.apk` page always downloads the GitHub release, not this local output. Use USB installation below to test a local build.
 
 To install over USB with Android platform-tools and USB debugging enabled, run from `android-app`:
 

@@ -72,8 +72,10 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.battery_button).setOnClickListener {
             val unrestricted = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
+            // Android offers a prompt to grant the exemption but none to give it back:
+            // turning it off is only possible in this app's App info > Battery.
             startActivity(
-                if (unrestricted) Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                if (unrestricted) Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
                 else Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
             )
         }
@@ -131,7 +133,8 @@ class SettingsActivity : AppCompatActivity() {
         if (urlChanged) prefs.serverUrl = url!!
         if (tokenChanged) prefs.token = token
         AppLog.event(this, "connection_changed", "server=${prefs.serverUrl} tokenConfigured=${prefs.token.isNotBlank()}")
-        // Reconnect with the new address or token (both do nothing while killed).
+        // Reconnect with the new address or token; a killed app waits for Start.
+        if (RunControl.isKilled(this)) return
         NotificationTransport.sync(this)
         if (prefs.alertTransport == "websocket" || prefs.websocketRecoveryRequested) AlertService.reconnect(this)
     }

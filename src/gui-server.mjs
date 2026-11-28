@@ -22,7 +22,7 @@ import { supervisorStatus } from "./supervisor-status.mjs";
 import { processRunId } from "./process-diagnostics.mjs";
 import { authOk, logDiagnostic, tokenMatches } from "./gui-diagnostics.mjs";
 import { TUNNEL_CONFIG, TUNNEL_TOKEN_ENV, tunnelConfigText } from "./tunnel-config.mjs";
-import { DASHBOARD_PAGE } from "./dashboard-page.mjs";
+import { DASHBOARD_PAGE, DOWNLOAD_PAGE } from "./dashboard-page.mjs";
 import { bindNames, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, validatePolicies, withCurrentChatNames } from "./policies.mjs";
 import { normalize } from "./rules.mjs";
 import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from "./chat-list.mjs";
@@ -32,8 +32,6 @@ const HEARTBEAT_FILE = join(DATA_DIR, "heartbeat.json");
 const ORCH_LOG = join(DATA_DIR, "orchestrator.log");
 const TUNNEL_LOG = join(DATA_DIR, "tunnel.log");
 const TUNNEL_OUT_LOG = join(DATA_DIR, "tunnel.out.log");
-// The MVP app ("TM MVP"), released from the mvp branch; prod's APK lives at android-latest.
-const APK_RELEASE_URL = "https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk";
 
 // The policy language is shared with the dashboard (highlighting, completion, errors).
 const POLICY_LANGUAGE = readFileSync(new URL("./policy-lang.mjs", import.meta.url), "utf8");
@@ -441,10 +439,10 @@ export function startGui(config, websocketOptions) {
         res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
         return res.end(POLICY_LANGUAGE);
       }
-      // Public download alias for the signed APK release.
+      // Public download page (no token needed): it starts the APK download from the GitHub release.
       if (["GET", "HEAD"].includes(req.method) && url.pathname === "/app-debug.apk") {
-        res.writeHead(302, { Location: APK_RELEASE_URL, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-        return res.end();
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+        return res.end(req.method === "HEAD" ? undefined : DOWNLOAD_PAGE);
       }
       if (!url.pathname.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
       if (token && !authOk(req.headers.authorization, token)) return sendJson(res, 401, { ok: false, error: "unauthorized" });

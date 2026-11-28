@@ -108,12 +108,6 @@ class AlertService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun connect() {
-        // A sticky restart after Kill: the system recreates the service on its own.
-        if (prefs.stopped) {
-            AppLog.event(this, "ws_connect_skipped", "reason=app_killed")
-            stopSelf()
-            return
-        }
         if (stopped) {
             AppLog.event(this, "ws_connect_skipped", "reason=service_stopped")
             return
@@ -281,10 +275,6 @@ class AlertService : Service() {
         private const val ACTION_RECONNECT = "com.guymichaely.teamsmonitor.RECONNECT"
 
         fun start(context: Context, reason: String = "requested"): Boolean {
-            if (RunControl.isStopped(context)) {
-                AppLog.event(context, "service_start_skipped", "reason=$reason stopped=true")
-                return false
-            }
             AppLog.event(context, "service_start_requested", "reason=$reason")
             return try {
                 val i = Intent(context, AlertService::class.java)
@@ -310,7 +300,6 @@ class AlertService : Service() {
 
         /** Drop the current socket and reconnect immediately (settings changed). */
         fun reconnect(context: Context) {
-            if (RunControl.isStopped(context)) return
             AppLog.event(context, "service_reconnect_requested")
             val i = Intent(context, AlertService::class.java).setAction(ACTION_RECONNECT)
             try {

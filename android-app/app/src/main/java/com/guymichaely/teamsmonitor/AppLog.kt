@@ -108,7 +108,7 @@ object AppLog {
             appendLine("Timestamps are UTC. State is as of generation. Alert IDs match the PC's event log; message text is not logged.")
             appendLine("package=${app.packageName} appVersion=${packageInfo.versionName} ($versionCode)")
             appendLine("android=${Build.VERSION.RELEASE} sdk=${Build.VERSION.SDK_INT} device=${Build.MANUFACTURER} ${Build.MODEL}")
-            appendLine("stopped=${prefs.stopped} (Kill; FCM dropped, no sync or WebSocket until Start)")
+            appendLine("killed=${RunControl.isKilled(app)} (FCM receiver off, no sync or WebSocket until Start)")
             appendLine("server=${redact(prefs.serverUrl).ifBlank { "(not set)" }} tokenConfigured=${prefs.token.isNotBlank()}")
             appendLine("websocket=${AlertState.connection} preferredTransport=${prefs.alertTransport} fallbackTransport=${prefs.fallbackTransport} websocketWanted=${prefs.websocketRecoveryRequested}")
             appendLine("fcmFidPresent=${prefs.fcmFid.isNotBlank()} fcmSyncPending=${prefs.fcmSyncPending} fcmRegistrationStatus=${prefs.fcmRegistrationStatus} fcmRegistrationUpdatedAt=${instantOrNever(prefs.fcmRegistrationUpdatedAtMs)}")

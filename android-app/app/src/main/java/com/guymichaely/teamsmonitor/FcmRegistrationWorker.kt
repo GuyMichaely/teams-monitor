@@ -15,7 +15,7 @@ class FcmRegistrationWorker(
 
     override fun doWork(): Result {
         val prefs = Prefs(applicationContext)
-        if (!prefs.fcmSyncPending || prefs.stopped) return Result.success()
+        if (!prefs.fcmSyncPending) return Result.success()
 
         if (prefs.fcmFid.isNotBlank()) {
             return if (FcmRegistration.syncStoredBlocking(applicationContext)) {

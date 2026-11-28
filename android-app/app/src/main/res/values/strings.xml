@@ -11,7 +11,7 @@
     <string name="kill">Kill</string>
     <string name="start">Start</string>
     <string name="stopped_warning">Killed: not receiving alerts. Start makes this app the active one.</string>
-    <string name="status_killed">Alerts: killed (no sync, no WebSocket, FCM messages dropped)</string>
+    <string name="status_killed">Alerts: killed (FCM off, no sync, no WebSocket)</string>
     <string name="state_on">on</string>
     <string name="state_off">off</string>
     <string name="dnd_warning">Alarms may be silenced by Do Not Disturb</string>
@@ -47,7 +47,7 @@
     <string name="battery_unrestricted">Unrestricted: alerts can arrive while the phone sleeps.</string>
     <string name="battery_optimized">Optimized: Android may delay alerts while the phone sleeps.</string>
     <string name="battery_allow">Allow unrestricted battery use</string>
-    <string name="battery_open_list">Open battery optimization settings</string>
+    <string name="battery_open_list">Turn off in App info (Battery)</string>
 
     <!-- Notification channels -->
     <string name="channel_alerts">Alerts</string>

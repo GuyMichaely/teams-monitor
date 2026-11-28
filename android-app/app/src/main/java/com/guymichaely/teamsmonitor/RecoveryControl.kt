@@ -61,11 +61,6 @@ object RecoveryControl {
 
     fun applyWebSocketPolicy(context: Context) {
         val prefs = Prefs(context)
-        // A sync response or control push that was already in flight when Kill ran.
-        if (prefs.stopped) {
-            AlertService.stop(context, "stopped")
-            return
-        }
         val wanted = prefs.alertTransport == "websocket" || prefs.websocketRecoveryRequested
         if (wanted) {
             AlertService.start(context, if (prefs.alertTransport == "websocket") "primary" else "recovery")

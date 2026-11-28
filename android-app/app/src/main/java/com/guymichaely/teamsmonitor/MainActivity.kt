@@ -56,7 +56,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
         AlertNotifier.createChannels(this)
-        AppLog.event(this, "main_create", "network=${AppLog.networkSummary(this)} stopped=${prefs.stopped}")
+        AppLog.event(this, "main_create", "network=${AppLog.networkSummary(this)} killed=${RunControl.isKilled(this)}")
 
         findViewById<TextView>(R.id.conn_status).setOnClickListener { showDeliveryDetails() }
         findViewById<View>(R.id.dnd_fix).setOnClickListener { openDndSettings() }
@@ -86,13 +86,11 @@ class MainActivity : AppCompatActivity() {
             }
             refreshTestButton()
         }
-        findViewById<Button>(R.id.btn_kill).setOnClickListener {
-            RunControl.kill(this)
-            finishAndRemoveTask()
-        }
+        findViewById<Button>(R.id.btn_kill).setOnClickListener { RunControl.kill(this) }
         findViewById<Button>(R.id.btn_start).setOnClickListener {
             RunControl.start(this)
             refreshRunState()
+            refreshStatus()
         }
 
         findViewById<Button>(R.id.btn_copy_diagnostics).setOnClickListener { exportDiagnostics(share = false) }
@@ -134,7 +132,8 @@ class MainActivity : AppCompatActivity() {
             this, statusReceiver, IntentFilter(AlertState.ACTION_STATUS),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        NotificationTransport.sync(this) // does nothing while killed
+        // A killed app stays killed until Start, so looking at it does not take FCM from the other app.
+        if (!RunControl.isKilled(this)) NotificationTransport.sync(this)
         prefs.observe(settingsListener)
         refreshRunState()
         refreshStatus()
@@ -231,9 +230,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshRunState() {
-        val stopped = prefs.stopped
-        findViewById<View>(R.id.stopped_banner).visibility = if (stopped) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.btn_kill).visibility = if (stopped) View.GONE else View.VISIBLE
+        val killed = RunControl.isKilled(this)
+        findViewById<View>(R.id.stopped_banner).visibility = if (killed) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btn_kill).visibility = if (killed) View.GONE else View.VISIBLE
     }
 
     private fun refreshTestButton() {
@@ -257,7 +256,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         val statusView = findViewById<TextView>(R.id.conn_status)
-        if (prefs.stopped) {
+        if (RunControl.isKilled(this)) {
             statusView.text = getString(R.string.status_killed)
         } else {
             val conn = when (AlertState.connection) {
