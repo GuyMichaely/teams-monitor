@@ -148,7 +148,7 @@
 
   <section class="panel">
     <div class="panel-head">
-      <div class="label">Alert policies</div>
+      <div class="label">Policies</div>
       <button id="addPolicy" class="primary">Add policy</button>
     </div>
     <div class="hint" id="policyHint"></div>
@@ -321,7 +321,7 @@ function renderEvents() {
 // ---- alert policies ----------------------------------------------------------
 
 const newId = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const POLICY_HINT = "A message alerts when any enabled policy matches it: once, after the shortest delay among those policies. Your own messages never alert.";
+const POLICY_HINT = "A message matching multiple policies alerts only once with the shortest delay";
 const PLACEHOLDER = 'e.g. chat("Release Team") && !contains("no action needed")';
 
 // The condition language is shared with the server (src/policy-lang.mjs).
@@ -580,7 +580,7 @@ function renderPolicies() {
   if (editing?.index === -1) list.append(policyEditor());
   if (!list.children.length) list.append(el("li", { class: "empty" }, "No policies: nothing alerts."));
   $("addPolicy").disabled = !!editing;
-  $("policyHint").textContent = POLICY_HINT + (usingDefaults ? " These are the built-in defaults until you save a change." : "");
+  $("policyHint").textContent = POLICY_HINT + (usingDefaults ? ". These are the built-in defaults until you save a change." : "");
   scheduleTry();
   if (editing) setTimeout(() => document.querySelector(".policy.editing .code-input")?.focus());
 }
