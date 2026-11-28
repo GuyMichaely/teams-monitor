@@ -135,10 +135,11 @@ class Prefs(context: Context) {
         get() = sp.getInt(KEY_ALARM_DURATION, 8)
         set(value) = sp.edit().putInt(KEY_ALARM_DURATION, value.coerceIn(1, 300)).apply()
 
-    /** True: phone's built-in alarm ringtone; false: bundled alarm.wav. */
-    var useSystemRingtone: Boolean
-        get() = sp.getBoolean(KEY_USE_SYSTEM_RINGTONE, true)
-        set(value) = sp.edit().putBoolean(KEY_USE_SYSTEM_RINGTONE, value).apply()
+    /** Kill on the main screen: no sync, no WebSocket, FCM messages dropped, until Start. */
+    var stopped: Boolean
+        get() = sp.getBoolean(KEY_STOPPED, false)
+        // commit, not apply: Kill closes the app right after setting this.
+        set(value) { sp.edit().putBoolean(KEY_STOPPED, value).commit() }
 
     companion object {
         const val DEFAULT_URL = "https://teams-monitor.guymichaely.com"
@@ -165,6 +166,6 @@ class Prefs(context: Context) {
         private const val KEY_ALARM_SCREEN_ON = "alarm_when_screen_on"
         private const val KEY_ALARM_VOLUME = "alarm_volume"
         private const val KEY_ALARM_DURATION = "alarm_duration_sec"
-        private const val KEY_USE_SYSTEM_RINGTONE = "use_system_ringtone"
+        private const val KEY_STOPPED = "stopped"
     }
 }

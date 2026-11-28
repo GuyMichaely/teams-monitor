@@ -41,6 +41,7 @@ object FcmRegistration {
     /** Recovery action: ask Firebase to ensure this installation is registered now. */
     fun ensureRegistered(context: Context, reason: String) {
         val app = context.applicationContext
+        if (RunControl.isStopped(app)) return
         if (FirebaseApp.getApps(app).isEmpty()) {
             AppLog.event(app, "fcm_unavailable", "reason=google_services_not_configured")
             return
@@ -64,6 +65,11 @@ object FcmRegistration {
     fun syncStoredAsync(context: Context) {
         val app = context.applicationContext
         val prefs = Prefs(app)
+        // A stopped app keeps its new FID locally (still pending) and sends it on Start.
+        if (prefs.stopped) {
+            AppLog.event(app, "fcm_sync_skipped", "reason=stopped")
+            return
+        }
         val fid = prefs.fcmFid
         if (fid.isBlank()) return
         if (prefs.serverUrl.isBlank()) {
@@ -107,6 +113,7 @@ object FcmRegistration {
     fun syncStoredBlocking(context: Context): Boolean {
         val app = context.applicationContext
         val prefs = Prefs(app)
+        if (prefs.stopped) return false
         val fid = prefs.fcmFid
         if (fid.isBlank()) return false
         if (prefs.serverUrl.isBlank()) {
@@ -210,6 +217,7 @@ object FcmRegistration {
     }
 
     fun enqueueRetry(context: Context) {
+        if (RunControl.isStopped(context)) return
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()

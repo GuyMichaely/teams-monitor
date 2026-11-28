@@ -5,6 +5,31 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/stopped_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#5D4037"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/stopped_warning"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_start"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/start" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/dnd_banner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -41,37 +66,10 @@
             android:orientation="vertical"
             android:padding="24dp">
 
-            <Button
-                android:id="@+id/toggle_alarm_sound"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="64dp"
-                android:textSize="16sp"
-                android:textAllCaps="false" />
-
-            <Button
-                android:id="@+id/toggle_notifications"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:minHeight="64dp"
-                android:textSize="16sp"
-                android:textAllCaps="false" />
-
-            <Button
-                android:id="@+id/toggle_screen_on"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:minHeight="64dp"
-                android:textSize="16sp"
-                android:textAllCaps="false" />
-
             <TextView
                 android:id="@+id/conn_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
@@ -82,146 +80,98 @@
                 android:layout_marginTop="4dp" />
 
             <TextView
+                android:id="@+id/last_sync"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" />
+
+            <TextView
                 android:id="@+id/last_alert"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:background="#11000000"
-                android:padding="12dp" />
+                android:layout_marginTop="4dp" />
+
+            <Button
+                android:id="@+id/toggle_alarm_sound"
+                style="@style/ActionButton"
+                android:layout_marginTop="24dp" />
+
+            <Button
+                android:id="@+id/toggle_screen_on"
+                style="@style/ActionButton" />
+
+            <Button
+                android:id="@+id/toggle_notifications"
+                style="@style/ActionButton" />
 
             <Button
                 android:id="@+id/btn_dashboard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                style="@style/ActionButton"
                 android:layout_marginTop="24dp"
                 android:text="@string/open_dashboard" />
 
             <Button
-                android:id="@+id/btn_settings"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/menu_settings" />
-
-            <Button
-                android:id="@+id/btn_battery"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/menu_battery" />
-
-            <Button
                 android:id="@+id/btn_test_alarm"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                style="@style/ActionButton"
                 android:text="@string/test_alarm" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="@string/diagnostics_title"
-                android:textStyle="bold" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:labelFor="@id/diagnostics_window"
-                android:text="@string/diagnostics_window_label" />
-            <Spinner
-                android:id="@+id/diagnostics_window"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:entries="@array/diagnostics_windows" />
             <Button
-                android:id="@+id/diagnostics_from"
+                android:id="@+id/btn_kill"
+                style="@style/ActionButton"
+                android:backgroundTint="#B71C1C"
+                android:textColor="#FFFFFF"
+                android:text="@string/kill" />
+
+            <TextView
+                style="@style/SectionTitle"
+                android:layout_marginTop="32dp"
+                android:text="@string/diagnostics_title" />
+
+            <TextView
+                android:id="@+id/diagnostics_summary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/diagnostics_from_label"
-                android:visibility="gone"
-                android:textAllCaps="false" />
-            <Button
-                android:id="@+id/diagnostics_to"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/diagnostics_to_label"
-                android:visibility="gone"
-                android:textAllCaps="false" />
+                android:layout_marginTop="8dp" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:labelFor="@id/diagnostics_category"
-                android:text="@string/diagnostics_category_label" />
-            <Spinner
-                android:id="@+id/diagnostics_category"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:entries="@array/diagnostics_categories" />
-            <EditText
-                android:id="@+id/diagnostics_search"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:inputType="text"
-                android:maxLength="200"
-                android:singleLine="true"
-                android:hint="@string/diagnostics_search_hint" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/diagnostics_export_note" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="@string/diagnostics_delete_scope"
-                android:textStyle="bold" />
-            <Spinner
-                android:id="@+id/diagnostics_delete_mode"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:entries="@array/diagnostics_delete_modes" />
-            <Button
-                android:id="@+id/diagnostics_delete_cutoff"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/diagnostics_delete_cutoff_label"
-                android:textAllCaps="false" />
-            <EditText
-                android:id="@+id/diagnostics_delete_age"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="number"
-                android:maxLength="5"
-                android:singleLine="true"
-                android:hint="@string/diagnostics_delete_age_hint" />
-            <Button
-                android:id="@+id/btn_delete_diagnostics"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/delete_diagnostics_before"
-                android:textAllCaps="false" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/diagnostics_delete_scope_note" />
+                android:layout_marginTop="4dp"
+                android:textSize="13sp"
+                android:text="@string/diagnostics_note" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:orientation="horizontal">
+
                 <Button
                     android:id="@+id/btn_copy_diagnostics"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="@string/copy_diagnostics"
-                    android:textAllCaps="false" />
+                    android:layout_marginEnd="4dp"
+                    android:textAllCaps="false"
+                    android:text="@string/copy_diagnostics" />
+
                 <Button
                     android:id="@+id/btn_share_diagnostics"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:text="@string/share_diagnostics"
-                    android:textAllCaps="false" />
+                    android:layout_marginStart="4dp"
+                    android:textAllCaps="false"
+                    android:text="@string/share_diagnostics" />
             </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_clear_diagnostics"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textAllCaps="false"
+                android:text="@string/clear_diagnostics" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

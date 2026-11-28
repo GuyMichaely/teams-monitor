@@ -12,6 +12,15 @@ class FcmMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
+        // Killed: FCM can still wake the process briefly; drop everything.
+        if (RunControl.isStopped(this)) {
+            AppLog.event(
+                this,
+                "fcm_dropped_while_stopped",
+                "alertId=${data["alertId"].orEmpty()} kind=${data["kind"].orEmpty()} messageId=${message.messageId.orEmpty()}"
+            )
+            return
+        }
         val receivedAt = java.time.Instant.now()
         runCatching { Prefs(this).lastFcmReceiptAtMs = receivedAt.toEpochMilli() }
         val sentAtMs = message.sentTime.takeIf { it > 0L }

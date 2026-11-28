@@ -112,7 +112,7 @@ The monitor restarts Teams with the WebView2 remote-debugging argument if it isn
 
 ## Android app
 
-The MVP has its own app, **TM MVP** (`com.guymichaely.teamsmonitor.mvp`, orange icon), which installs next to the prod **TM** app instead of updating it. Download the [latest MVP APK](https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk) (also redirected from `/app-debug.apk` on the dashboard host). The GitHub Action builds and publishes it on Android changes pushed to `mvp`; prod's app still comes from `main`. When switching to the MVP stack, force-stop TM and open TM MVP once (and the reverse). See `android-app/README.md`.
+The MVP has its own app, **TM MVP** (`com.guymichaely.teamsmonitor.mvp`, orange icon), which installs next to the prod **TM** app instead of updating it. Download the [latest MVP APK](https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk) (also redirected from `/app-debug.apk` on the dashboard host). The GitHub Action builds and publishes it on Android changes pushed to `mvp`; prod's app still comes from `main`. When switching to the MVP stack, stop TM (Android's Force stop, or Kill once prod has it) and open TM MVP, pressing Start if it was killed; to switch back, press Kill in TM MVP. See `android-app/README.md`.
 
 ## Tests
 

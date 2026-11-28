@@ -11,7 +11,6 @@ import android.database.ContentObserver
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -89,13 +88,8 @@ object AlertNotifier {
 
         stopAlarm("replaced")
         val generation = ++playbackGeneration
-        val systemRingtone = Prefs(context).useSystemRingtone
-        val sound = if (systemRingtone) {
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: Settings.System.DEFAULT_RINGTONE_URI
-        } else {
-            Uri.parse("android.resource://${context.packageName}/${R.raw.alarm}")
-        }
+        val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: Settings.System.DEFAULT_RINGTONE_URI
         val p = MediaPlayer()
         try {
             p.setDataSource(context, sound)
@@ -114,7 +108,7 @@ object AlertNotifier {
             AppLog.event(
                 context,
                 "alarm_failure",
-                "owner=$owner error=${e.javaClass.simpleName}:${e.message ?: ""} systemRingtone=$systemRingtone"
+                "owner=$owner error=${e.javaClass.simpleName}:${e.message ?: ""}"
             )
             throw e
         }
@@ -124,7 +118,7 @@ object AlertNotifier {
         AppLog.event(
             context,
             "alarm_started",
-            "owner=$owner alertId=${alertId.orEmpty()} volume=$volume durationMs=$durationMs systemRingtone=$systemRingtone"
+            "owner=$owner alertId=${alertId.orEmpty()} volume=$volume durationMs=$durationMs"
         )
         val appContext = context.applicationContext
         volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {

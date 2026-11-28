@@ -11,11 +11,11 @@ The `stream` product flavor builds two apps that install side by side:
 | `prod` | `com.guymichaely.teamsmonitor` | TM, blue | `main` | `android-latest` / `teams-monitor.apk` |
 | `mvp` | `com.guymichaely.teamsmonitor.mvp` | TM MVP, orange | `mvp` | `android-mvp-latest` / `teams-monitor-mvp.apk` |
 
-Both use the same server address and neither checks which PC stack it is talking to; only one stack runs at a time. When switching stacks, **force-stop the other app** (Android then runs none of its sync, FCM or WebSocket) and open the matching app once: opening it posts its FCM registration to the running PC.
+Both use the same server address and neither checks which PC stack it is talking to; only one stack runs at a time. When switching stacks, press **Kill** on the other app's main screen, then open the matching app (press **Start** there if it was killed): its sync posts its FCM registration to the running PC. Kill is entirely inside the app, with no protocol change: it cancels the app's background work, stops the WebSocket service, and drops any FCM message that still wakes it, until **Start**. Opening a killed app only to look at it keeps it killed, so it does not take FCM away from the other app. Android's Force stop does the same job, and is how to stop prod's TM until it has Kill too.
 
 ## What it does
 
-The native main screen shows WebSocket connection status, server URL, the last alert, quick alert toggles, and buttons for the web dashboard, Settings, battery-optimization exemption, alarm testing, and diagnostics export.
+The main screen shows the delivery status line, server, last sync with the PC and the last alert; three toggle buttons (Alarm active, Alarm while screen on, Show notification, the same settings as in Settings); **Open dashboard in Chrome** (Chrome keeps its own dashboard sign-in; the app never puts the token in a URL); **Test alarm**; **Kill**; and Diagnostics. **Settings** is in the top bar.
 
 The server has two alert-delivery capabilities: WebSocket and Firebase Cloud Messaging (FCM). `alerts.transport` selects the **preferred** transport, not an exclusive mode. The alternate path can be used for an individual failed alert or as a temporary fallback after repeated preferred-path failures.
 
@@ -80,57 +80,33 @@ This is a safety/recovery channel, not the normal alert-delivery path.
 
 The optional Cloudflare Worker can tell the phone to re-register FCM or start/stop temporary WebSocket, can independently report loss of the PC/orchestrator heartbeat, and can probe the public GUI/tunnel URL from outside the home machine. It is disabled by default in the server configuration.
 
-## Health watchdog
+## Health watchdog (dormant)
 
-Settings include one local policy used for PC/orchestrator-heartbeat and public-tunnel incidents:
-
-- **Show notification** — default;
-- **Alarm immediately**;
-- **Alarm after delay** — delay is configurable in minutes;
-- **Ignore**.
-
-Heartbeat and tunnel incidents are tracked separately. Recovery of one does not clear or silence the other. A recovery event clears that incident, cancels its pending delayed alarm, and stops only a health-watchdog alarm owned by that incident; it cannot stop a Teams alert alarm.
-
-With the optional Worker enabled, heartbeat state and tunnel state can arrive by high-priority FCM health push or through the periodic Worker safety synchronization. The Worker performs the tunnel probe independently of the PC. With the Worker disabled, the PC self-probes the public URL and sends tunnel transition events over FCM when possible.
+The app still contains the heartbeat/tunnel incident code, at its default policy (show a notification). The MVP PC sends nothing that triggers it, and the MVP app has no settings for it.
 
 ## Diagnostics
 
-The app keeps a rolling diagnostic log in app-private storage. It records service lifecycle, WebSocket connection/reconnect/failure details, FID registration/synchronization, recovery/control activity, received alert metadata, heartbeat/tunnel incidents, and notification/alarm delivery or suppression decisions. FCM callback receipt is logged before control synchronization or alert deduplication, with `alertId`, FCM message ID, original/delivered priority, FCM sent time, phone receipt time, approximate latency and clock-skew status, PC `fcmSendStartedAt` when supplied, and network/screen/idle/power-save/battery-exemption state observed at receipt. The `alertId` is carried through alert dispatch, notification decisions, and alarm start/stop decisions for both FCM and WebSocket. Access tokens are never intentionally logged, and URL-style `access_token` values are redacted before persistence.
+The log is meant for an agent debugging delivery. It lives in app-private `files/logs/`, one file per UTC day (`yyyy-MM-dd.log`, lines `timestamp | event | details`), kept 30 days like the PC's run logs, and 10 MB in total (oldest days go first; a single runaway day keeps its newest half). It records service and WebSocket lifecycle, FID registration and sync, control sync, Kill/Start and messages dropped while killed, every FCM receipt (alert ID, message ID, original/delivered priority, FCM sent time vs receipt, PC send time, network/screen/idle/battery state), dispatch, notification and alarm decisions with reasons, and crashes with their stack trace. Message text is never logged, only lengths and the `alertId`, which matches the PC's event log. Tokens are redacted.
 
-The main screen's diagnostics controls filter the export by time range, event category, and optional text search. **Copy** puts the filtered report on the clipboard; the adjacent **Share file** button opens Android's Sharesheet with a `.txt` attachment. Both include the selected filters and app/device version, current network state, battery-optimization status, notification permission/state, DND access, and relevant alert settings. Filtering exports does not erase the stored log.
+- **Copy** puts a report on the clipboard: app and device state plus the last 24 hours (at most 200,000 characters, newest kept).
+- **Export** shares the same report with all retained days as a `.txt` file (Android's share sheet; the target gets read access to that file only).
+- **Clear log** deletes every log file after a confirmation.
 
-Reports can contain chat/author names and device information; review them before sharing. The share target receives temporary read access only to the exported file, not to the app's other files.
-
-The default is **Last hour / All events**. Other ranges are last 24 hours, last 7 days, all retained events, and **Custom range**. Custom range exposes **From** and **To** date/time pickers in the phone's local timezone; the report records that timezone and exact UTC bounds. Both endpoints are inclusive, and a reversed range must be corrected before exporting. Categories include alerts/notifications, connections/registration, and errors/failures. Search is case-insensitive across each event line (including chat, author, and alert ID). Both exports keep up to 200,000 characters of newest matching whole entries, with matched/exported/omitted counts in the header. Time-limited exports exclude malformed timestamps; all-retained exports can include them. Exports show current device status, not historical status. Share files are kept in a private cache, limited to 20 reports and cleaned of files older than 24 hours on the next share.
-
-The log is capped at roughly 1 MB and automatically retains the newest entries. **Delete old log entries** removes records strictly before a selected local date/time or age (1, 7, 30, 90, 180, 365 days, or a custom number of days). It previews the count and resolved cutoff for confirmation. Cleanup applies to the full log across all event categories, independently of export filters. Records exactly on/after the cutoff and malformed or undated lines are preserved. It only rewrites `diagnostics.log`; app settings, alert state/history, FCM registration, and exported files are not removed. The operation runs in the background and serializes with log appends.
+The report header has the package and version, device and Android version, Kill state, server and transport state, FID and sync times, network, battery optimization, background restriction and standby bucket, notification permission, channels and DND state, the alert settings, and Android's record of recent process exits (low memory, crash, user stop, …), which explains silent gaps. The main screen shows a one-line summary (events, days, size, oldest entry).
 
 ## Settings
 
-Connection settings:
+Switches and the volume apply immediately (releasing the volume slider plays a short preview); the server address, token and duration are saved when leaving the screen, and an invalid value is not saved.
 
-- Server URL
-- Access token
-
-Alert settings:
-
-- Play alarm sound
-- Show notification
-- Alarm even when screen is on
-- Use system alarm ringtone
-- Alarm volume
-- Alarm duration
-
-Health-watchdog settings:
-
-- health-incident policy
-- delayed-alarm wait in minutes
+- Connection: server address (`https://` is added; only HTTPS) and access token (with Show token).
+- Alerts: Alarm active, Alarm while screen on, Show notification, Volume, Alarm duration (1 to 300 seconds). The alarm uses the phone's alarm sound.
+- Battery optimization: shows whether the app is unrestricted, with a button for Android's prompt or list.
 
 The main screen's **Test alarm** button uses the current alarm settings and becomes **Stop alarm** while the sound is playing.
 
 ## GitHub build and download
 
-Open the [latest MVP APK download](https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk) on the phone and install it, then open **TM MVP**. Configure the server URL and access token shown above; saving connection settings synchronizes the phone with the PC.
+Open the [latest MVP APK download](https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk) on the phone and install it, then open **TM MVP**. Configure the server address and access token shown above; leaving Settings after changing them synchronizes the phone with the PC.
 
 The **Android APK** workflow (`.github/workflows/android-apk.yml`) runs when Android code or the workflow changes on `main` or `mvp`, and supports manual runs (`gh workflow run android-apk.yml --ref mvp`). The branch picks the flavor, release tag, APK name and Firebase secret (table above); each also uploads a workflow artifact. The MVP release is never marked as the repository's Latest. Versions use code `100000 + GITHUB_RUN_NUMBER` and name `1.0.<run number>`.
 
@@ -168,7 +144,7 @@ To install the published GitHub build instead, start the GUI and tunnel, open `h
 
 **Back up `%USERPROFILE%\.android\debug.keystore`.** Updates must use the same signing key as the installed app. Keep `app/google-services.json` present before building to include Firebase configuration.
 
-When updating an existing installation, use a version code at least as high as the installed app's code (shown in **Copy diagnostics**). The default build uses code `1`; override it with the `appVersionCode` Gradle property, and optionally set `appVersionName`. For example, if the installed code is `100123`:
+When updating an existing installation, use a version code at least as high as the installed app's code (shown in the diagnostics report). The default build uses code `1`; override it with the `appVersionCode` Gradle property, and optionally set `appVersionName`. For example, if the installed code is `100123`:
 
 ```powershell
 .\gradlew.bat assembleMvpDebug -PappVersionCode=100124 -PappVersionName=1.0.local
@@ -176,17 +152,17 @@ When updating an existing installation, use a version code at least as high as t
 
 ## Testing
 
-Run Android filter unit tests and compile the APK from `android-app`:
+Run the Android unit tests and compile the APK from `android-app`:
 
 ```powershell
 .\gradlew.bat testMvpDebugUnitTest assembleMvpDebug
 ```
 
-On a phone, check time/category/search combinations, a no-results export, clipboard contents, and sharing the text attachment to a receiving app. Confirm both export buttons use the same filters. The APK publishing workflow runs the unit tests before publishing.
+On a phone, check Copy (clipboard contents), Export to a receiving app, Clear log, and Kill then Start. The APK publishing workflow runs the unit tests before publishing.
 
 For WebSocket testing, run the GUI and tunnel, set the app's server URL to `https://teams-monitor.guymichaely.com`, and use the same access token as `GUI_TOKEN`.
 
-Saving connection settings immediately runs a control synchronization and applies the current WebSocket policy. The dashboard WebView uses the same server URL.
+Changing the server address or token runs a control synchronization and reconnects the WebSocket if it is wanted. The dashboard button opens the same server address in Chrome.
 
 The phone status line shows both transports, primary first: `Alerts: WebSocket connected (primary) • FCM ready (backup)`. With backup disabled, the second transport says `off` (for alert delivery only; FCM control messages remain available). WebSocket distinguishes connected, connecting, reconnecting, disconnected, standby, and off. FCM shows readiness/recovery status, never a claimed live connection. Active backup and retrying/failed primary states use observed server health; they do not change delivery policy. A socket still closing is shown as stopping rather than falsely off. Colors supplement the text in light and dark themes. Tap the line for the last control update, last FCM receipt, and status definitions. These are last observations, not proof of current end-to-end delivery. Fallback configuration is fetched from the server, not inferred from whether a socket is open.
 
