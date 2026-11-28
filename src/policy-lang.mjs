@@ -4,7 +4,8 @@
 //   mentions(me, "Dana Cohen") || (is_dm && !regex("^(ok|thanks)\b"))
 //
 // Precedence is JavaScript's, lowest first: ||, &&, |, ^, &, == and != (left to
-// right), then ! binds tightest. // starts a comment. In strings, \n \t \r \\ \" \'
+// right), then ! binds tightest. // starts a comment. true and false can also be
+// written as numbers: 0 is false, any other number is true. In strings, \n \t \r \\ \" \'
 // are escapes and any other backslash is kept as written, so regex("\bok\b") works.
 //
 // Browser-safe with no imports: the dashboard loads this same file
@@ -19,8 +20,8 @@ export const FUNCTIONS = {
 export const NAMES = {
   is_dm: 'In a one-on-one chat',
   is_group: 'In a group or meeting chat',
-  true: 'Always true',
-  false: 'Always false',
+  true: 'Always true (so is any number but 0)',
+  false: 'Always false (so is 0)',
 };
 const CONSTANTS = { true: true, false: false };
 const MAX_TEXT = 4000, MAX_DEPTH = 60, MAX_VALUE = 500;
@@ -63,6 +64,12 @@ export function tokenize(text) {
     if (/\s/.test(c)) { while (i < text.length && /\s/.test(text[i])) i++; tokens.push({ type: 'ws', start, end: i }); continue; }
     if (text.startsWith('//', i)) { while (i < text.length && text[i] !== '\n') i++; tokens.push({ type: 'comment', start, end: i }); continue; }
     if (c === '"' || c === "'") { const token = readString(text, start); tokens.push(token); i = token.end; continue; }
+    if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(text[i + 1] ?? ''))) {
+      while (i < text.length && /[0-9]/.test(text[i])) i++;
+      if (text[i] === '.') { i++; while (i < text.length && /[0-9]/.test(text[i])) i++; }
+      tokens.push({ type: 'number', start, end: i, text: text.slice(start, i) });
+      continue;
+    }
     if (/[A-Za-z_]/.test(c)) {
       while (i < text.length && /[A-Za-z0-9_]/.test(text[i])) i++;
       tokens.push({ type: 'name', start, end: i, text: text.slice(start, i) });
@@ -155,6 +162,7 @@ class Parser {
       this.fail('text in quotes goes inside a function, e.g. contains("…")');
     }
     if (token.type === 'error') this.fail(`unexpected character "${token.text}"`);
+    if (token.type === 'number') { this.take(); return { t: 'const', value: Number(token.text) !== 0 }; }
     if (token.type === 'op') this.fail(`unexpected "${token.text}"`);
     this.take();
     if (!this.is('(')) return { t: 'name', name: token.text, start: token.start, end: token.end };
@@ -328,6 +336,7 @@ export function classify(text) {
         : token.text in NAMES || token.text in CONSTANTS || (token.text === 'me' && token.call === 'mentions') ? 'name' : 'bad';
     } else if (token.type === 'string') cls = !token.closed ? 'bad' : token.call === 'chat' || token.call === 'mentions' ? 'ref' : 'str';
     else if (token.type === 'error') cls = 'bad';
+    else if (token.type === 'number') cls = 'name'; // shown like true and false
     return { start: token.start, end: token.end, cls };
   });
 }

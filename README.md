@@ -49,7 +49,7 @@ mentions(me, "Dana Cohen") || (is_dm && !regex("^(ok|thanks)\b"))
 | `chat("Chat name", …)` | the message is in one of these chats |
 | `mentions(me, "Name", …)` | the message @mentions any of these people, matched by Teams user ID as Teams does ("@Dana" shortened from Dana Cohen is still her, never Dana Abrams); a name not in the people list matches only a mention shown exactly that way; `mentions()` is any mention |
 | `is_dm`, `is_group` | the chat is one-on-one, or a group/meeting chat |
-| `true`, `false` | always, never |
+| `true`, `false` | always, never; a number works too: `0` is false, any other number is true |
 
 It is written like JavaScript/TypeScript: `&&`, `||`, `!`, `==`, `!=`, `^`, `|`, `&`, parentheses, and `//` comments, with JavaScript's precedence, lowest first: `||`, `&&`, `|`, `^`, `&`, `==`/`!=` (left to right), then `!` binds tightest. Strings take `"…"` or `'…'`; `\n \t \r \\ \" \'` are escapes and any other backslash is kept as written, so `regex("\bok\b")` works. The editor highlights the syntax, explains errors with line and column, and completes with Tab: function names, then chats inside `chat("…")` (fuzzy: Teams' chat list in Teams' order, then, below a separator, chats only Teams' cache knows) and people inside `mentions(…)`.
 

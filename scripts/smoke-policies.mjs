@@ -29,6 +29,9 @@ for (const text of ['hey guys', 'Guyana trip', 'the guyline']) assert.deepEqual(
 const f = facts('Release Team', RELEASE, 'Dana', 'deployment finished, no action needed', [{ id: DANA, name: 'Dana' }, { id: ME, name: 'Guy' }]);
 const is = (text, expected, bindings) => assert.equal(evaluate(compile(text).ast, f, bindings), expected, text);
 is('true && !false', true);
+// Numbers are true and false too: 0 is false, any other number is true.
+is('0', false); is('0.0', false); is('1', true); is('42', true); is('.5', true);
+is('is_group && 0', false); is('0 || is_group', true); is('1 && !0', true);
 is('is_dm || is_group && false', false, '&& binds tighter than ||');
 is('(is_dm || is_group) && true', true);
 is('!is_dm == is_group', true, '! binds tightest: (!is_dm) == is_group');
@@ -71,6 +74,7 @@ assert.equal(error('is_dm &&'), 'line 1, col 9: expected a condition after this'
 assert.equal(error('(is_dm'), 'line 1, col 7: expected ")"');
 assert.equal(error('is_dm\n  && regex("(")'), 'line 2, col 12: invalid regex: missing )');
 assert.equal(error('contains("x") contains("y")'), 'line 1, col 15: expected && or || before "contains"');
+assert.equal(error('contains(1)'), 'line 1, col 10: expected text in quotes');
 assert.equal(error('chat(me)'), 'line 1, col 6: chat(…) takes text in quotes; "me" only works in mentions(…)');
 assert.equal(error('is_dm and is_group'), 'line 1, col 7: expected && or || before "and"');
 assert.equal(error('is_dm # note'), 'line 1, col 7: expected && or || before "#"');

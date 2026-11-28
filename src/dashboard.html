@@ -279,7 +279,7 @@ const alertFailed = alert => !!alert && !alert.scheduled && !alert.delivered;
 
 function alertResult(alert, sentLabel) {
   if (!alert) return '<div class="result muted">Ignored</div>';
-  if (alert.scheduled) return '<div class="result muted">Alert waiting · sends ' + escapeHtml(when(alert.sendAt)) + " (" + escapeHtml(fmtDelay(alert.delaySeconds)) + ")</div>";
+  if (alert.scheduled) return '<div class="result muted">Alert waiting · sends ' + escapeHtml(when(alert.sendAt)) + " (" + escapeHtml(fmtDuration(alert.delaySeconds)) + ")</div>";
   const attempts = (alert.attempts || []).map(a => (a.ok ? "✓ " : "✗ ") + a.transport + (a.ok ? "" : ": " + a.error)).join(" · ");
   return '<div class="result ' + (alert.delivered ? "ok" : "fail") + '">' + (alert.delivered ? sentLabel : "Alert failed") + " · " + escapeHtml(attempts) + "</div>";
 }
@@ -328,11 +328,12 @@ const PLACEHOLDER = 'e.g. chat("Release Team") && !contains("no action needed")'
 let lang = null;
 const langReady = import("/policy-lang.mjs").then(module => { lang = module; });
 
-function fmtDelay(seconds) {
-  if (!seconds) return "immediately";
+// "0s", "30s", "1h 5m": the Try line and the log. Policy blocks say "immediately" for 0.
+function fmtDuration(seconds) {
   const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
-  return "after " + [h && h + "h", m && m + "m", s && s + "s"].filter(Boolean).join(" ");
+  return [h && h + "h", m && m + "m", s && s + "s"].filter(Boolean).join(" ") || "0s";
 }
+const fmtDelay = seconds => seconds ? fmtDuration(seconds) : "immediately";
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -427,7 +428,8 @@ function conditionEditor(draft, onChange) {
   function paint() {
     const text = input.value;
     let error = null, warnings = [];
-    try { warnings = nameWarnings(lang.compile(text), draft); } catch (e) { error = e; }
+    // An empty condition isn't an error; Save is grayed out until there is one.
+    if (!blankCondition(text)) try { warnings = nameWarnings(lang.compile(text), draft); } catch (e) { error = e; }
     view.innerHTML = highlightHtml(text, showErrors ? error : null, menu.hidden ? -1 : input.selectionStart);
     // Nothing to report while a suggestion is still being picked.
     status.replaceChildren(...(showErrors && error ? [el("div", { class: "fail" }, "Line " + error.line + ", col " + error.col + ": " + error.message)] : []),
@@ -489,7 +491,6 @@ function conditionEditor(draft, onChange) {
     // Errors wait for a pause in typing; a half-typed condition is not a mistake yet.
     clearTimeout(errorTimer);
     errorTimer = setTimeout(() => { showErrors = true; paint(); }, 600);
-    if (showErrors && !input.value) showErrors = false;
   }
   // Typing a closing ) or quote that is already there steps over it, as in code editors.
   input.addEventListener("beforeinput", event => {
@@ -527,7 +528,7 @@ function syntaxHelp() {
   return el("details", { class: "syntax" }, el("summary", {}, "Condition syntax"),
     el("ul", {},
       ...Object.entries(lang.FUNCTIONS).map(([, fn]) => el("li", {}, code(fn.signature), " · " + fn.doc)),
-      ...Object.entries(lang.NAMES).filter(([name]) => name !== "false").map(([name, doc]) => el("li", {}, code(name), " · " + doc)),
+      ...Object.entries(lang.NAMES).map(([name, doc]) => el("li", {}, code(name), " · " + doc)),
       el("li", {}, code("&&  ||  !"), ", ", code("== != ^ | &"), ", parentheses; ", code("//"), " starts a comment"),
       el("li", {}, "Precedence is JavaScript's, lowest first: ||, &&, |, ^, &, == and != (left to right). ", code("!"), " binds tightest."),
       el("li", {}, "Strings use \"…\" or '…'. A backslash other than ", code("\\n \\t \\\\ \\\""), " is kept as written, so ", code('regex("\\bok\\b")'), " works."),
@@ -535,8 +536,14 @@ function syntaxHelp() {
       el("li", {}, code('mentions("Name")'), " matches that person however Teams shows the mention (\"@Dana\" for Dana Cohen). A name not in your people list matches only a mention shown exactly that way.")));
 }
 
+// Only whitespace or comments: nothing written yet.
+const blankCondition = text => lang.tokenize(text).every(token => token.type === "ws" || token.type === "comment");
+
 function policyEditor() {
   const draft = editing.draft;
+  const save = el("button", { class: "primary", onclick: saveEdit }, "Save");
+  const updateSave = () => { save.disabled = blankCondition(draft.when); save.title = save.disabled ? "Write a condition first" : ""; };
+  updateSave();
   return el("li", { class: "policy editing" },
     el("div", { class: "row", style: "margin-top:0" },
       el("label", { class: "hint" }, "Name ", el("input", { type: "text", value: draft.name, placeholder: "e.g. Release chatter", oninput: event => { draft.name = event.target.value; scheduleTry(); } })),
@@ -544,10 +551,10 @@ function policyEditor() {
         oninput: event => { draft.delaySeconds = event.target.value === "" ? 0 : Number(event.target.value); scheduleTry(); } }), " s"),
       el("label", { class: "hint" }, el("input", { type: "checkbox", checked: draft.enabled !== false, onchange: event => { draft.enabled = event.target.checked; scheduleTry(); } }), " Enabled")),
     el("div", { class: "hint", style: "margin:8px 0 4px" }, "Condition"),
-    conditionEditor(draft, scheduleTry),
+    conditionEditor(draft, () => { updateSave(); scheduleTry(); }),
     syntaxHelp(),
     el("div", { class: "row" },
-      el("button", { class: "primary", onclick: saveEdit }, "Save"),
+      save,
       el("button", { onclick: () => { editing = null; renderPolicies(); } }, "Cancel"),
       el("span", { class: "fail", id: "editorError" })));
 }
@@ -694,7 +701,7 @@ async function tryMessage() {
     if (seq !== trySeq) return; // a newer edit already asked
     $("tryResult").className = "result " + (result.delaySeconds === null ? "muted" : "ok");
     $("tryResult").textContent = (result.delaySeconds === null ? "No alert: no enabled policy matches." :
-      "Alerts " + fmtDelay(result.delaySeconds) + " · matches " + result.matched.map(p => p.name + " (" + fmtDelay(p.delaySeconds) + ")").join(", ")) +
+      "Alerts " + fmtDuration(result.delaySeconds) + " · matches " + result.matched.map(p => p.name + " (" + fmtDuration(p.delaySeconds) + ")").join(", ")) +
       (name && !chat ? " · This chat isn't in the chat list, so DM and group conditions can't tell what kind it is." : "") +
       (editing ? " · Includes the unsaved policy you're editing." : "");
   } catch (error) {
