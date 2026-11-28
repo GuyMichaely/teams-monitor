@@ -27,6 +27,7 @@ import { loadConfig, loadUserProfile } from "./context.mjs";
 import { loadState, saveState, markFirstRead, logActivity, DATA_DIR } from "./state.mjs";
 import { createScheduleStore, runScheduledAction } from './scheduled-actions.mjs';
 import { sendScheduledMessage, setScheduledPresence } from './scheduled-teams.mjs';
+import { alertDelayMs, cancelOrphanedAlerts, cancelPendingAlerts, scheduleAlert } from './delayed-alerts.mjs';
 
 const STOP_FILE = join(DATA_DIR, "STOP");
 const HEARTBEAT_FILE = join(DATA_DIR, "heartbeat.json");
@@ -67,6 +68,8 @@ export function hardStop({ maxHeartbeatAgeMs = 120_000 } = {}) {
     process.kill(pid, "SIGKILL");
     rmSync(HEARTBEAT_FILE, { force: true });
     rmSync(STOP_FILE, { force: true }); // process is dead — the fallback isn't needed
+    // Its delayed alerts died with it; record that on the dashboard now.
+    cancelOrphanedAlerts("Monitor stopped before the alert was due").catch(() => {});
     return { killed: true, pid };
   } catch (e) {
     if (e.code === "ESRCH") {
@@ -96,6 +99,8 @@ export async function run() {
 
   // Clear any stale stop request from a previous run.
   if (existsSync(STOP_FILE)) rmSync(STOP_FILE);
+  // Delayed alerts from a run that ended without logging them (crash, tray quit).
+  try { await cancelOrphanedAlerts("Monitor stopped before the alert was due"); } catch { /* logging only */ }
 
   let running = true;
   let schedules;
@@ -165,6 +170,7 @@ export async function run() {
   }
   if (dispatcher) await dispatcher.close().catch(() => {});
   schedules?.close();
+  try { await cancelPendingAlerts("Monitor stopped before the alert was due"); } catch { /* logging only */ }
   rmSync(HEARTBEAT_FILE, { force: true });
   console.error("✔  Orchestrator halted.");
 }
@@ -283,13 +289,7 @@ async function processMessage({ chat, config, brain, userProfile, state, echoLoo
     }
     const reason = "alerts.notifyAll enabled; brain bypassed";
     await flow("decision", { action: "alarm", reason });
-    const results = await runActions(
-      [{ name: "alert_phone", args: { chat, author: latest.author, text: latest.text, time: latest.time } }],
-      { chat, latest }
-    );
-    await logActivity({ kind: "alert", flowId, flowStartedAt, chat, latest, results });
-    await recordEffect("phone_alert", actionStatus(results), { reason, results });
-    console.error(`[${chat}] alert — ${results[0]?.error || "sent"}`);
+    await alertPhone({ config, chat, latest, text: latest.text, flowId, flowStartedAt, reason, recordEffect });
     return;
   }
 
@@ -366,9 +366,7 @@ async function processMessage({ chat, config, brain, userProfile, state, echoLoo
       }
       executed.add(key);
       if (action.type === 'alert_phone') {
-        const results = await runActions([{ name: 'alert_phone', args: { chat, author: latest.author, text: action.text || latest.text, time: latest.time } }], { chat, latest });
-        await logActivity({ kind: 'alert', flowId, flowStartedAt, chat, latest, ruleId, reason, results });
-        await recordEffect('phone_alert', actionStatus(results), { ruleId, reason, results });
+        await alertPhone({ config, chat, latest, text: action.text || latest.text, flowId, flowStartedAt, ruleId, reason, recordEffect });
       } else if (action.type === 'reply') {
         try {
           const result = await io.sendMessage(action.text, config.port);
@@ -383,4 +381,30 @@ async function processMessage({ chat, config, brain, userProfile, state, echoLoo
     return;
   }
 
+}
+
+const resultStatus = (results) => (results || []).some((r) => r?.error) ? "error" : "ok";
+
+// Sends now, or after alerts.delayMs. A delayed alert is logged as a "scheduled"
+// effect now and as the real phone_alert effect (same flowId) when it is sent.
+async function alertPhone({ config, chat, latest, text, flowId, flowStartedAt, ruleId, reason, recordEffect }) {
+  const send = async (delayMs) => {
+    const results = await runActions([{ name: "alert_phone", args: { chat, author: latest.author, text, time: latest.time } }], { chat, latest });
+    await logActivity({ kind: "alert", flowId, flowStartedAt, chat, latest, ruleId, reason, results, delayMs });
+    console.error(`[${chat}] alert — ${results[0]?.error || "sent"}${delayMs ? ` after ${delayMs / 1000}s delay` : ""}`);
+    return results;
+  };
+  const delayMs = alertDelayMs(config);
+  if (!delayMs) {
+    const results = await send(undefined);
+    await recordEffect("phone_alert", resultStatus(results), { ruleId, reason, results });
+    return;
+  }
+  const entry = scheduleAlert({ id: randomUUID(), flowId, flowStartedAt, chat, ruleId }, delayMs, async () => {
+    const results = await send(delayMs);
+    // The poll that scheduled it is over, so log the trace stage directly.
+    await logActivity({ kind: "flow", flowId, flowStartedAt, stage: "effect", chat, effect: "phone_alert", status: resultStatus(results), ruleId, reason, results, delayMs });
+  });
+  await recordEffect("phone_alert", "scheduled", { ruleId, reason, delayMs, sendAt: entry.sendAt });
+  console.error(`[${chat}] alert scheduled for ${entry.sendAt}`);
 }

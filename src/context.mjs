@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateAutomation } from "./deterministic-rules.mjs";
+import { MAX_ALERT_DELAY_MS, validAlertDelay } from "./delayed-alerts.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 import { CONFIG_FILE, PROFILE_FILE as USER_PROFILE_FILE } from "./local-paths.mjs";
@@ -26,6 +27,8 @@ function validateDesktop(config) {
     throw new Error('desktop must be a mapping');
   if (config.desktop?.keepAwake !== undefined && typeof config.desktop.keepAwake !== 'boolean')
     throw new Error('desktop.keepAwake must be a boolean');
+  if (config.alerts?.delayMs !== undefined && !validAlertDelay(config.alerts.delayMs))
+    throw new Error(`alerts.delayMs must be an integer from 0 to ${MAX_ALERT_DELAY_MS}`);
 }
 
 export async function loadConfig() {

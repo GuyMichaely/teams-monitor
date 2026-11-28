@@ -119,6 +119,15 @@ try {
     const runtime = await fetch(`http://127.0.0.1:${port}/api/runtime/config`, { headers: awakeHeaders });
     assert.equal((await runtime.json()).desktop.keepAwake, enabled);
   }
+  const delayUrl = `http://127.0.0.1:${port}/api/config/alert-delay`;
+  assert.equal((await fetch(delayUrl, { method: 'PUT', body: '{"delayMs":1000}' })).status, 401);
+  for (const invalid of [{}, { delayMs: -1 }, { delayMs: 1.5 }, { delayMs: 3_600_001 }]) {
+    assert.equal((await fetch(delayUrl, { method: 'PUT', headers: awakeHeaders, body: JSON.stringify(invalid) })).status, 400);
+  }
+  assert.equal((await (await fetch(delayUrl, { method: 'PUT', headers: awakeHeaders, body: '{"delayMs":45000}' })).json()).delayMs, 45000);
+  assert.equal((await loadConfig()).alerts.delayMs, 45000);
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/runtime/config`, { headers: awakeHeaders })).json()).alerts.delayMs, 45000);
+  assert.match(page, /id="alertDelay"/);
   const invalidDesktop = await loadConfig(), beforeInvalidDesktop = await readFile(CONFIG_FILE, 'utf8');
   await assert.rejects(saveConfig({ ...invalidDesktop, desktop: { keepAwake: 'false' } }), /must be a boolean/);
   assert.equal(await readFile(CONFIG_FILE, 'utf8'), beforeInvalidDesktop);

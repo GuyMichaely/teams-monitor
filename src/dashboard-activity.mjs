@@ -39,7 +39,11 @@ export function buildActivityGroups(items) {
     }
     g.icons = [...actions].map(a => a === 'reply' ? { symbol: '🗣️', label: 'Teams reply sent' } : { symbol: '🚨', label: 'Phone alert accepted for delivery' });
     g.outcomes = [...actions].map(a => a === 'phone' ? 'alarm' : 'reply');
-    if (!g.outcomes.length && g.done && !g.error) g.outcomes.push('ignore');
+    // Delayed alerts (alerts.delayMs): the latest phone_alert stage says whether it is still waiting or was cancelled.
+    const lastPhone = g.events.filter(e => e.stage === 'effect' && e.effect === 'phone_alert').pop();
+    if (!actions.has('phone') && lastPhone?.status === 'scheduled') { g.icons.push({ symbol: '⏳', label: 'Phone alert waiting for its delay' }); g.outcomes.push('alarm'); }
+    if (!actions.has('phone') && lastPhone?.status === 'cancelled') g.icons.push({ symbol: '🚫', label: 'Phone alert cancelled: monitor stopped before it was due' });
+    if (!g.outcomes.length && g.done && !g.error && lastPhone?.status !== 'cancelled') g.outcomes.push('ignore');
   }
   return [...groups.values()].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 }

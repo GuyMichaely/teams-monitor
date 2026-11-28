@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyAlertDeliveryPolicy, startGui as startCoreGui } from "./gui-server-core.mjs";
 import { requestPhonePolicySync } from "./alerts.mjs";
+import { alertDelayMs, MAX_ALERT_DELAY_MS, validAlertDelay } from "./delayed-alerts.mjs";
 import { logDiagnostic } from "./gui-diagnostics.mjs";
 import { DATA_DIR } from "./state.mjs";
 import { controlState, registrationFileExists, saveFcmRegistration } from "./alert-runtime.mjs";
@@ -67,6 +68,7 @@ async function runtimeConfig() {
     alerts: {
       transport,
       fallbackTransport: configuredFallbackTransport(cfg.alerts, transport),
+      delayMs: alertDelayMs(cfg),
       fcmProjectId: resolvedFcm.projectId,
       fcmRegistrationPresent: registrationFileExists(),
       fcmServiceAccountPresent: resolvedFcm.serviceAccountPresent,
@@ -155,6 +157,18 @@ async function savePollInterval(req) {
   cfg.pollIntervalMs = pollIntervalMs;
   await saveConfig(cfg);
   return { pollIntervalMs };
+}
+
+async function saveAlertDelay(req) {
+  const body = await readJsonBody(req);
+  const delayMs = Number(body?.delayMs);
+  if (!validAlertDelay(delayMs)) {
+    throw Object.assign(new Error(`delayMs must be an integer from 0 to ${MAX_ALERT_DELAY_MS}`), { httpCode: 400 });
+  }
+  const cfg = await loadConfig();
+  cfg.alerts = { ...cfg.alerts, delayMs };
+  await saveConfig(cfg);
+  return { delayMs };
 }
 
 async function saveKeepAwake(req) {
@@ -277,7 +291,7 @@ export function startGui(config) {
 
   server.on("request", async (req, res) => {
     const url = new URL(req.url, "http://x");
-    if (url.pathname.startsWith("/api/tunnel/") || url.pathname === "/api/runtime/config" || url.pathname === "/api/config/poll-interval" || url.pathname === "/api/config/keep-awake" || url.pathname === "/api/config/alerts" || url.pathname === "/api/fcm/register") {
+    if (url.pathname.startsWith("/api/tunnel/") || url.pathname === "/api/runtime/config" || url.pathname === "/api/config/poll-interval" || url.pathname === "/api/config/keep-awake" || url.pathname === "/api/config/alert-delay" || url.pathname === "/api/config/alerts" || url.pathname === "/api/fcm/register") {
       try {
         if (token && !authOk(req.headers.authorization, token)) {
           return sendJson(res, 401, { ok: false, error: "unauthorized" });
@@ -287,6 +301,9 @@ export function startGui(config) {
         }
         if (req.method === "PUT" && url.pathname === "/api/config/poll-interval") {
           return sendJson(res, 200, { ok: true, ...(await savePollInterval(req)) });
+        }
+        if (req.method === "PUT" && url.pathname === "/api/config/alert-delay") {
+          return sendJson(res, 200, { ok: true, ...(await saveAlertDelay(req)) });
         }
         if (req.method === "PUT" && url.pathname === "/api/config/keep-awake") {
           return sendJson(res, 200, { ok: true, ...(await saveKeepAwake(req)) });

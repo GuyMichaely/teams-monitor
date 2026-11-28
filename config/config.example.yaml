@@ -19,6 +19,7 @@ gui:
   host: 127.0.0.1
   authTokenEnv: GUI_TOKEN
 alerts: 
+  delayMs: 0
   notifyAll: false
   transport: websocket
   websocketUrl: ""

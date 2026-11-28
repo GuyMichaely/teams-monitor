@@ -17,9 +17,11 @@ govern permitted use.
 
 - Windows with the new Teams desktop client (`ms-teams.exe`).
 - Bun 1.4+.
-- An existing Cloudflare Tunnel named `teams-gui` if remote GUI/WebSocket connectivity is wanted.
+- An existing Cloudflare Tunnel named `teams-gui`, using `cloudflared` 2026.10.2 or later, if remote GUI/WebSocket connectivity is wanted. Older versions trust the compromised eMudhra CAs; see [Cloudflare's advisory](https://blog.cloudflare.com/emudhra-certificate-compromise/).
 
 There are no server package dependencies.
+
+For an existing Windows installation, update with `winget upgrade --id Cloudflare.cloudflared --exact`, then stop/start the tunnel from the dashboard to activate the new binary. Check `cloudflared --version` and the new startup version in `data/tunnel.log`; updating the file alone does not update a running process. This deployment was updated from 2026.7.3 to 2026.10.4 on October 26, 2026.
 
 Install Bun on Windows if needed:
 

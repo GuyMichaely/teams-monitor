@@ -15,7 +15,7 @@ function dashboardClient() {
   let activityClearing = false, clearedThrough = null, activityGeneration = 0;
   let items = [], groups = [], selected = null, lastSuccess = null, paused = false, refreshing = false, slowAt = 0;
   let deliveryReady = false, policyReady = false, profileReady = false, rulesReady = false;
-  let deliveryDirty = false, policyDirty = false, profileDirty = false, pollDirty = false, rulesDirty = false;
+  let deliveryDirty = false, policyDirty = false, profileDirty = false, pollDirty = false, rulesDirty = false, alertDelayDirty = false;
   let listFingerprint = "", flowFingerprint = "";
   const failures = new Map();
 
@@ -189,7 +189,7 @@ function dashboardClient() {
       if (force || Date.now() - slowAt > 10000) {
         slowAt = Date.now();
         await Promise.all([
-          readPart('Runtime', '/api/runtime/config', (v) => { runtime = v; if (!deliveryDirty) { $('deliveryMethod').value = v.alerts.transport; $('fallbackEnabled').checked = !!v.alerts.fallbackTransport; deliveryReady = true; } }),
+          readPart('Runtime', '/api/runtime/config', (v) => { runtime = v; if (!deliveryDirty) { $('deliveryMethod').value = v.alerts.transport; $('fallbackEnabled').checked = !!v.alerts.fallbackTransport; deliveryReady = true; } if (!alertDelayDirty) $('alertDelay').value = (v.alerts.delayMs || 0) / 1000; }),
           readPart('Tunnel', '/api/tunnel/status', (v) => tunnel = v),
           readPart('Health', '/api/health/status', (v) => health = v),
           presenceChanging ? null : readPart('Teams status', '/api/teams/presence', (v) => {
@@ -363,6 +363,8 @@ function dashboardClient() {
     }
   };
   $('pollForm').onsubmit = (e) => { e.preventDefault(); perform($('savePoll'), async () => { await api('/api/config/poll-interval', 'PUT', { pollIntervalMs: Number($('pollInterval').value) * 1000 }); pollDirty = false; setText('pollSaveState', 'Saved'); }, 'Polling interval saved'); };
+  $('alertDelay').oninput = () => { alertDelayDirty = true; setText('alertDelaySaveState', 'Unsaved'); };
+  $('alertDelayForm').onsubmit = (e) => { e.preventDefault(); perform($('saveAlertDelay'), async () => { await api('/api/config/alert-delay', 'PUT', { delayMs: Math.round(Number($('alertDelay').value) * 1000) }); alertDelayDirty = false; setText('alertDelaySaveState', 'Saved · applies to new alerts'); }, 'Alert delay saved'); };
   for (const id of ['deliveryMethod', 'fallbackEnabled']) $(id).onchange = () => { deliveryDirty = true; setText('deliverySaveState', 'Unsaved'); };
   $('deliveryForm').onsubmit = (e) => { e.preventDefault(); if (!deliveryReady) return; perform($('saveDelivery'), async () => { const transport = $('deliveryMethod').value; await api('/api/config/alerts', 'PUT', { transport, fallbackTransport: $('fallbackEnabled').checked ? (transport === 'fcm' ? 'websocket' : 'fcm') : null }); deliveryDirty = false; setText('deliverySaveState', 'Saved'); }, 'Phone delivery saved'); };
   for (const id of ['replyMode', 'replyEntries']) $(id).addEventListener('input', () => { policyDirty = true; setText('policySaveState', 'Unsaved'); policySummary(); });
@@ -385,7 +387,7 @@ function dashboardClient() {
   };
   $('logSource').onchange = () => { for (const node of document.querySelectorAll('.log-output')) node.hidden = node.id !== $('logSource').value; };
   $('copyLog').onclick = async () => { try { await navigator.clipboard.writeText($($('logSource').value).textContent); notify('Log copied'); } catch { notify('Could not copy. Select the log text to copy it manually.', true); } };
-  window.addEventListener('beforeunload', (e) => { if (deliveryDirty || policyDirty || profileDirty || pollDirty || rulesDirty) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (deliveryDirty || policyDirty || profileDirty || pollDirty || rulesDirty || alertDelayDirty) { e.preventDefault(); e.returnValue = ''; } });
   policySummary(); refresh(true);
   refreshSupervisor();
   // Supervisor safety status stays live even while message/log tailing is paused.
@@ -424,7 +426,7 @@ export const DASHBOARD_PAGE = `<!doctype html>
 <label class="check"><input id="keepAwake" type="checkbox" disabled>Keep screen on</label><span id="keepAwakeSaveState" class="save-state" aria-live="polite"></span>
 <hr class="divider"><div class="runtime-name">Teams availability</div><label id="presenceLabel" for="presenceSelect" aria-live="polite">Set status</label><select id="presenceSelect"><option value="available">Available</option><option value="away">Appear away</option><option value="offline">Appear offline</option><option value="busy">Busy</option><option value="dnd">Do not disturb</option><option value="brb">Be right back</option><option value="" disabled>Unknown / unavailable</option></select>
 <hr class="divider"><div class="runtime-row"><div class="runtime-name">Cloudflare tunnel</div><span id="tunnelStatus" class="badge neutral">Checking</span></div><p id="tunnelDetail" class="runtime-detail">Remote access to this laptop</p><div class="button-row"><button id="startTunnel" class="small" disabled>Start tunnel</button><button id="stopTunnel" class="small danger" disabled>Stop</button></div></div></section>
-<section class="card"><div class="card-body"><div class="section-title"><h2>Phone delivery</h2></div><form id="deliveryForm"><label for="deliveryMethod">Preferred delivery method</label><select id="deliveryMethod"><option value="fcm">FCM</option><option value="websocket">Websocket</option></select><label class="check"><input id="fallbackEnabled" type="checkbox">Use the other method if delivery fails</label><div class="form-footer"><span id="deliverySaveState" class="save-state"></span><button id="saveDelivery" class="small">Save delivery</button></div></form><p id="deliveryHint" class="hint">Checking phone delivery…</p><p id="activeTransport" class="hint"></p><details><summary>Setup & recovery details</summary><div id="setupDetails"></div></details></div></section>
+<section class="card"><div class="card-body"><div class="section-title"><h2>Phone delivery</h2></div><form id="deliveryForm"><label for="deliveryMethod">Preferred delivery method</label><select id="deliveryMethod"><option value="fcm">FCM</option><option value="websocket">Websocket</option></select><label class="check"><input id="fallbackEnabled" type="checkbox">Use the other method if delivery fails</label><div class="form-footer"><span id="deliverySaveState" class="save-state"></span><button id="saveDelivery" class="small">Save delivery</button></div></form><form id="alertDelayForm"><label for="alertDelay">Delay before phone alerts</label><div class="poll-setting"><input id="alertDelay" type="number" min="0" max="3600" step="1" required aria-label="Alert delay in seconds"><span>seconds</span><button id="saveAlertDelay" class="small">Save</button><span id="alertDelaySaveState" class="save-state"></span></div><p class="hint">Alerts are sent this long after the monitor sees the message, even if you read it meanwhile. Stopping the monitor cancels alerts still waiting. 0 sends immediately.</p></form><p id="deliveryHint" class="hint">Checking phone delivery…</p><p id="activeTransport" class="hint"></p><details><summary>Setup & recovery details</summary><div id="setupDetails"></div></details></div></section>
 <section class="card"><div class="card-body"><div class="section-title"><h2>System health</h2></div>
 <div class="health-row"><span>GUI supervisor</span><span id="supervisorHealth" class="badge neutral" aria-live="polite">Checking</span></div>
 <div class="health-row"><span class="health-name"><span class="health-symbol">◈</span>Teams connection</span><span id="teamsHealth" class="badge neutral">Checking</span></div><div class="health-row"><span class="health-name"><span class="health-symbol">◎</span>Phone delivery</span><span id="phoneHealth" class="badge neutral">Checking</span></div><div class="health-row"><span class="health-name"><span class="health-symbol">◇</span>Brain</span><span id="brainHealth" class="badge neutral">Checking</span></div><div class="health-row"><span>Phone WebSocket</span><span id="wsHealth" class="badge neutral">Checking</span></div><div class="health-row"><span>Public tunnel probe</span><span id="publicHealth" class="badge neutral">Checking</span></div><p id="brainModel" class="hint"></p><p class="hint">Teams can connect when the monitor starts. FCM send acceptance does not confirm phone receipt.</p></div></section>
