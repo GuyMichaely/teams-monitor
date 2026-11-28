@@ -1,11 +1,13 @@
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
-import { bindChats, DEFAULT_POLICIES, matchPolicies, messageFacts, validatePolicies, withCurrentChatNames } from '../src/policies.mjs';
+import { bindNames, DEFAULT_POLICIES, matchPolicies, messageFacts, validatePolicies, withCurrentChatNames } from '../src/policies.mjs';
 import { compile, completionContext, evaluate, fuzzyMatch, renameChats } from '../src/policy-lang.mjs';
 
-const me = ['Guy Michaely', 'Guy'];
+const me = ['Guy Michaely', 'Guy'], ME = '8:orgid:guy', DANA = '8:orgid:dana', DANA_ABRAMS = '8:orgid:dana-a';
 const DM = '19:a_b@unq.gbl.spaces', GROUP = '19:x@thread.v2', RELEASE = '19:release@thread.v2';
-const facts = (chat, threadId, author, text, mentions = []) => messageFacts({ chat, threadId, message: { author, text, mentions }, me });
+// mentions: [{ id, name }] as teams.mjs reads them; a bare string is a label without a user ID.
+const facts = (chat, threadId, author, text, mentions = [], meId = ME) => messageFacts({ chat, threadId, meId, me,
+  message: { author, text, mentions: mentions.map(m => typeof m === 'string' ? { id: null, name: m } : m) } });
 const names = (policies, f) => matchPolicies(policies, f).matched.map(p => p.name);
 
 // The defaults reproduce the alerts the MVP had hardcoded.
@@ -15,14 +17,16 @@ assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', 'lunc
 // A custom-named group chat that matches the author is still not a DM; without an ID the name fallback applies.
 assert.deepEqual(names(DEFAULT_POLICIES, facts('Alex Smith', GROUP, 'Alex Smith', 'lunch?')), []);
 assert.deepEqual(names(DEFAULT_POLICIES, facts('Alex Smith', null, 'Alex Smith', 'lunch?')), ['Direct messages']);
-assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@GM can you look', ['Guy Michaely'])), ['Mentions of me']);
-assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Guy can you look', ['@Guy'])), ['Mentions of me', 'My name']);
-assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Dana can you look', ['Dana'])), []);
+assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@GM can you look', [{ id: ME, name: 'GM' }])), ['Mentions of me'], 'by my user ID, whatever the label');
+assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Guy can you look', [{ id: '8:orgid:other-guy', name: 'Guy' }])), ['My name'], 'another Guy is not me');
+assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Guy can you look', ['@Guy'])), ['Mentions of me', 'My name'], 'no user ID: my exact mention names');
+assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Guy can you look', [{ id: ME, name: 'Guy' }], null)), ['Mentions of me', 'My name'], 'my ID not known yet: my exact mention names');
+assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Dana can you look', [{ id: DANA, name: 'Dana' }])), []);
 for (const text of ['ask guy about it', 'GUY, ping', '(guy)']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), ['My name'], text);
 for (const text of ['hey guys', 'Guyana trip', 'the guyline']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), [], text);
 
 // The language, with Python precedence: or < and < not < ==/!= (chained) < | < ^ < & < !.
-const f = facts('Release Team', RELEASE, 'Dana', 'deployment finished, no action needed', ['Dana Cohen', 'Guy']);
+const f = facts('Release Team', RELEASE, 'Dana', 'deployment finished, no action needed', [{ id: DANA, name: 'Dana' }, { id: ME, name: 'Guy' }]);
 const is = (text, expected, bindings) => assert.equal(evaluate(compile(text).ast, f, bindings), expected, text);
 is('True and not False', true);
 is('is_dm or is_group and False', false, 'and binds tighter than or');
@@ -37,22 +41,26 @@ is('False | True & False', false, '& binds tighter than |');
 is('is_group && !is_dm || False', true, 'C-style spellings work too');
 is('is_group # a comment\n  and True', true);
 // Chats match by Teams ID when bound, so a renamed group chat still matches; by name otherwise.
-is('chat("Old name")', true, { 'Old name': RELEASE });
-is('chat("Release Team")', false, { 'Release Team': GROUP });
+is('chat("Old name")', true, { chats: { 'Old name': RELEASE } });
+is('chat("Release Team")', false, { chats: { 'Release Team': GROUP } });
 is('chat("release team", "Other")', true);
 is('contains("no action")', true);
 is('contains("deploy")', false, 'whole words only');
 is('contains("nothing", "finished")', true, 'any of several');
 is(String.raw`regex(r"deploy(ed|ment)\b")`, true);
 is('regex("^DEPLOYMENT")', true, 'regex ignores case');
-// Mentions of anyone: full names, first names either way, and me.
+// Mentions work as in Teams: a bound name is that person however the mention is labelled
+// ("@Dana" shortened from Dana Cohen); an unbound name needs the exact label.
+const dana = { people: { 'Dana Cohen': DANA } };
 is('mentions(me)', true);
-is('mentions("Dana Cohen")', true);
-is('mentions("dana")', true, 'a first name matches the full mention');
-is('mentions("Dana Levi")', false);
+is('mentions("Dana Cohen")', true, dana);
+is('mentions("Dana Cohen")', false, { people: { 'Dana Cohen': DANA_ABRAMS } });
+is('mentions("Dana Cohen")', false);
+is('mentions("dana")', true);
 is('mentions("Alex")', false);
-is('mentions()', true, 'any mention');
-assert.equal(evaluate(compile('mentions("Dana Cohen")').ast, facts('P', GROUP, 'Alex', '@Dana hi', ['Dana'])), true, 'a shortened @mention matches the full name');
+is('mentions()', true);
+const labelOnly = facts('P', GROUP, 'Alex', '@Dana Cohen hi', ['Dana Cohen']);
+assert.equal(evaluate(compile('mentions("Dana Cohen")').ast, labelOnly, dana), true, 'a mention without a user ID falls back to its exact label');
 assert.equal(evaluate(compile('mentions()').ast, facts('P', GROUP, 'Alex', 'hi')), false);
 
 // Errors point at the problem.
@@ -84,17 +92,24 @@ const bad = (when, extra = {}) => () => validatePolicies([{ id: 'x', name: 'X', 
 assert.throws(bad('regex("(")'), /^Error: Policy 1 \(X\): line 1, col 7: invalid regex/);
 assert.throws(bad({ type: 'dm' }), /condition must be text/);
 assert.throws(bad('True', { chats: { A: 5 } }), /chat names to Teams chat IDs/);
+assert.throws(bad('True', { people: ['x'] }), /names to Teams user IDs/);
 assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 1.5, when: 'True' }]), /whole number/);
 assert.throws(() => validatePolicies([{ id: 'x', name: 'X', delaySeconds: 0, when: 'True' }, { id: 'x', name: 'Y', delaySeconds: 0, when: 'True' }]), /unique id/);
 assert.throws(bad('!'.repeat(100) + 'True'), /nested too deeply/);
 
 // Saving binds chat names to IDs; renamed chats show under their new names.
-const list = { chats: [{ id: RELEASE, name: 'Release Team' }, { id: 'm1', name: 'Teams meeting' }, { id: 'm2', name: 'Teams meeting' }] };
-const [bound] = bindChats([{ id: 'p', name: 'P', delaySeconds: 0, when: 'chat("Release Team", "Teams meeting", "Gone")', chats: { Gone: 'old-id' } }], list);
-assert.deepEqual(bound.chats, { 'Release Team': RELEASE, Gone: 'old-id' }, 'unique names bind; shared names stay by name; earlier bindings survive');
+const list = { chats: [{ id: RELEASE, name: 'Release Team' }, { id: 'm1', name: 'Teams meeting' }], otherChats: [{ id: 'm2', name: 'Teams meeting' }, { id: 'h1', name: 'Hidden chat' }],
+  people: [{ id: DANA, name: 'Dana Cohen' }, { id: DANA_ABRAMS, name: 'Dana Abrams' }, { id: 'a1', name: 'Andrew Coe' }, { id: 'a2', name: 'Andrew Coe' }] };
+const [bound] = bindNames([{ id: 'p', name: 'P', delaySeconds: 0, people: { Left: 'old-person' },
+  when: 'chat("Release Team", "Teams meeting", "Gone", "Hidden chat") or mentions(me, "dana cohen", "Andrew Coe", "Newcomer", "Left")', chats: { Gone: 'old-id' } }], list);
+assert.deepEqual(bound.chats, { 'Release Team': RELEASE, Gone: 'old-id', 'Hidden chat': 'h1' }, 'unique names bind, cache-only chats too; shared names stay by name; earlier bindings survive');
+assert.deepEqual(bound.people, { 'dana cohen': DANA, Left: 'old-person' }, 'people bind the same way; shared and unseen names match by label');
+assert.equal(evaluate(compile(bound.when).ast, facts('P', GROUP, 'Alex', '@Dana hi', [{ id: DANA, name: 'Dana' }]), bound), true);
+assert.equal(evaluate(compile(bound.when).ast, facts('P', GROUP, 'Alex', '@Dana hi', [{ id: DANA_ABRAMS, name: 'Dana' }]), bound), false, 'Dana Abrams is not Dana Cohen');
+assert.equal(evaluate(compile(bound.when).ast, facts('P', GROUP, 'Alex', '@Newcomer hi', [{ id: 'n', name: 'Newcomer' }]), bound), true, 'a name not seen yet matches its exact label');
 const [renamed] = withCurrentChatNames([bound], { chats: [{ id: RELEASE, name: 'Releases' }] });
-assert.equal(renamed.when, 'chat("Releases", "Teams meeting", "Gone")');
-assert.deepEqual(renamed.chats, { Releases: RELEASE, Gone: 'old-id' });
+assert.equal(renamed.when, 'chat("Releases", "Teams meeting", "Gone", "Hidden chat") or mentions(me, "dana cohen", "Andrew Coe", "Newcomer", "Left")');
+assert.deepEqual(renamed.chats, { Releases: RELEASE, Gone: 'old-id', 'Hidden chat': 'h1' });
 assert.equal(renameChats('chat("A") or contains("A")', new Map([['A', 'B "x"']])), String.raw`chat("B \"x\"") or contains("A")`);
 
 // Editor helpers: what to complete at the caret, and the fuzzy chat match.
@@ -106,4 +121,4 @@ assert.deepEqual(fuzzyMatch('rt', 'Release Team').indexes, [0, 8], 'word starts'
 assert(fuzzyMatch('team', 'Release Team').score > fuzzyMatch('rt', 'Release Team').score, 'substrings rank first');
 assert.equal(fuzzyMatch('xyz', 'Release Team'), null);
 
-console.log('Policies: defaults, Python precedence, chained comparisons, chats by ID, mentions of anyone, errors with positions, shortest delay, validation, chat binding and renames, completion passed.');
+console.log('Policies: defaults, Python precedence, chained comparisons, chats by ID, mentions by Teams user ID with an exact-label fallback, errors with positions, shortest delay, validation, chat and people binding and renames, completion passed.');

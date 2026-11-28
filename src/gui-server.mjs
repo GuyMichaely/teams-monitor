@@ -23,8 +23,8 @@ import { processRunId } from "./process-diagnostics.mjs";
 import { authOk, logDiagnostic, tokenMatches } from "./gui-diagnostics.mjs";
 import { TUNNEL_HOST, TUNNEL_NAME } from "./tunnel-config.mjs";
 import { DASHBOARD_PAGE } from "./dashboard-page.mjs";
-import { bindChats, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, validatePolicies, withCurrentChatNames } from "./policies.mjs";
-import { isSelf, normalize } from "./rules.mjs";
+import { bindNames, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, validatePolicies, withCurrentChatNames } from "./policies.mjs";
+import { normalize } from "./rules.mjs";
 import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from "./chat-list.mjs";
 
 const STOP_FILE = join(DATA_DIR, "STOP");
@@ -36,16 +36,6 @@ const APK_RELEASE_URL = "https://github.com/GuyMichaely/teams-monitor/releases/d
 
 // The policy language is shared with the dashboard (highlighting, completion, errors).
 const POLICY_LANGUAGE = readFileSync(new URL("./policy-lang.mjs", import.meta.url), "utf8");
-
-// People offered by mentions("…") completion: DM partners in Teams' order, then
-// authors seen in the log. Never me.
-function knownPeople(me) {
-  const names = new Map();
-  const add = name => { const key = normalize(name); if (key && !names.has(key) && !isSelf(name, me)) names.set(key, name); };
-  for (const chat of readChatList()?.chats || []) if (chat.kind === "dm") add(chat.name);
-  for (const event of readEvents(2000)) if (event.kind === "message") add(event.author);
-  return [...names.values()];
-}
 
 const httpError = (code, message) => Object.assign(new Error(message), { httpCode: code });
 const sendJson = (res, status, value) => {
@@ -368,7 +358,7 @@ async function route(req, res, url, { token, config }) {
   if (method === "PUT" && path === "/api/policies") {
     const { policies } = await readJsonBody(req, 262_144);
     try { validatePolicies(policies); } catch (error) { throw httpError(400, error.message); }
-    const bound = bindChats(policies, readChatList());
+    const bound = bindNames(policies, readChatList());
     const current = await loadConfig();
     current.alerts = { ...current.alerts, policies: bound };
     await saveConfig(current);
@@ -379,17 +369,20 @@ async function route(req, res, url, { token, config }) {
     const { policies, sample = {} } = await readJsonBody(req, 262_144);
     try { validatePolicies(policies); } catch (error) { throw httpError(400, error.message); }
     const threadId = typeof sample.chatId === "string" && sample.chatId ? sample.chatId : null;
-    // sample.mentions is what the dashboard's box says, e.g. "me, Dana Cohen".
-    const mentioned = String(sample.mentions || "").split(",").map(name => name.trim()).filter(Boolean);
+    // sample.mentions is what the dashboard's box says, e.g. "me, Dana Cohen": each is a
+    // mention of that person (by user ID when the people list knows the name), labelled as typed.
+    const list = readChatList();
     const me = (await loadConfig()).alerts?.mentionNames || [];
-    const facts = messageFacts({ chat: sample.chatName, threadId, me,
-      message: { author: "", text: String(sample.text || ""), mentions: mentioned.filter(name => name.toLowerCase() !== "me") } });
-    if (mentioned.some(name => name.toLowerCase() === "me")) facts.mentionsMe = true;
-    return sendJson(res, 200, { ok: true, ...matchPolicies(bindChats(policies, readChatList()), facts) });
+    const mentions = String(sample.mentions || "").split(",").map(name => name.trim()).filter(Boolean).map(name => name.toLowerCase() === "me"
+      ? { id: list?.me || null, name: me[0] || "me" }
+      : { id: (list?.people || []).find(person => normalize(person.name) === normalize(name))?.id || null, name });
+    const facts = messageFacts({ chat: sample.chatName, threadId, me, meId: list?.me || null,
+      message: { author: "", text: String(sample.text || ""), mentions } });
+    return sendJson(res, 200, { ok: true, ...matchPolicies(bindNames(policies, list), facts) });
   }
   if (method === "GET" && path === "/api/chats") {
-    const me = (await loadConfig()).alerts?.mentionNames || [];
-    return sendJson(res, 200, { ...(readChatList() || { loadedAt: null, chats: [] }), requested: chatListRequested(), people: knownPeople(me) });
+    const { me: _me, ...list } = readChatList() || { loadedAt: null, chats: [] };
+    return sendJson(res, 200, { otherChats: [], people: [], ...list, requested: chatListRequested() });
   }
   if (method === "POST" && path === "/api/chats/refresh") {
     const status = await orchestratorStatus((await loadConfig()).pollIntervalMs);

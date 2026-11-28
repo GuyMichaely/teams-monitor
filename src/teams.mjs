@@ -258,11 +258,31 @@ export function readOpenChatFromDocument(doc, limit = 15) {
       if (!key || !Number.isInteger(count) || count < 1) return [];
       return [{ key, emoji: emoji.getAttribute('alt') || key, count, self: el.getAttribute('aria-pressed') === 'true' }];
     });
+    // Teams' own message object (React props on the element) knows who each mention
+    // points to; the label shown may be shortened ("Dana" for Dana Cohen).
+    const fiberKey = Object.keys(n).find((key) => key.startsWith('__reactFiber'));
+    let data = null;
+    for (let fiber = fiberKey && n[fiberKey], hops = 0; fiber && hops < 25 && !data; fiber = fiber.return, hops++) {
+      if (fiber.memoizedProps?.message?.fromUserId) data = fiber.memoizedProps.message;
+    }
     // Teams uses this schema.org-style marker for a real mention. Plain text,
     // including names prefixed with @, is deliberately not interpreted as one.
-    const mentions = [...n.querySelectorAll('[itemtype="http://schema.skype.com/Mention"]')]
+    const labels = [...n.querySelectorAll('[itemtype="http://schema.skype.com/Mention"]')]
       .map((el) => (el.innerText || '').trim().replace(/^@\s*/, ''))
       .filter(Boolean);
+    let mentions = labels.map((name) => ({ id: null, name }));
+    if (Array.isArray(data?.mentions) && data.mentions.length) {
+      // Teams sometimes splits one full-name mention into an entry per word: one person.
+      const people = new Map();
+      for (const m of [...data.mentions].sort((a, b) => Number(a?.itemId) - Number(b?.itemId))) {
+        const name = String(m?.displayName ?? '').trim().replace(/^@\s*/, '');
+        if (!m?.userId || !name) continue;
+        const known = people.get(m.userId);
+        if (known) known.name += ' ' + name;
+        else people.set(m.userId, { id: m.userId, name, type: m.mentionType || null });
+      }
+      if (people.size) mentions = [...people.values()];
+    }
     const clone = n.cloneNode(true);
     clone.querySelectorAll('[data-tid="message-author-name"], time, [data-tid="diverse-reaction-summary"]').forEach((el) => el.remove());
     // Preserve mention semantics in plain-text history without touching Teams' DOM.
@@ -271,14 +291,15 @@ export function readOpenChatFromDocument(doc, limit = 15) {
       if (name) el.textContent = '@' + name;
     });
     const text = (clone.innerText || '').trim();
-    return { id, author, time, text, mentions, reactions };
+    return { id, author, authorId: data?.fromUserId || null, time, text, mentions, reactions };
   });
 }
 
 /**
  * Read the most recent messages from the currently-open chat.
- * Returns [{ author, time (ISO), text, mentions }]. Mentions contains display
- * names found on Teams' explicit mention nodes; text prefixes those nodes with @.
+ * Returns [{ author, authorId, time (ISO), text, mentions }]. mentions is
+ * [{ id, name, type }]: Teams' user ID for each mentioned person (null when Teams'
+ * message data is unavailable) and the label shown; text prefixes mentions with @.
  * Plain body text is not inferred as mention metadata.
  */
 export async function readOpenChat(session, limit = 15) {

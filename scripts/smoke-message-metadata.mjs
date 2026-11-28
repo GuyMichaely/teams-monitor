@@ -78,7 +78,7 @@ const doc = {
 
 const latest = readOpenChatFromDocument(doc, 1);
 assert.equal(latest.length, 1);
-assert.deepEqual(latest[0].mentions, ["Guy Michaely"]);
+assert.deepEqual(latest[0].mentions, [{ id: null, name: "Guy Michaely" }], "without Teams' message data, only the label");
 assert.equal(latest[0].author, "Sender");
 assert.equal(latest[0].time, "2026-09-24T12:00:00Z");
 assert.equal(latest[0].text, "Hello @Guy Michaely!");
@@ -97,9 +97,23 @@ const group = message({ body: [
 const groupDoc = { querySelectorAll: () => [group] };
 const groupResult = readOpenChatFromDocument(groupDoc)[0];
 assert.equal(groupResult.text, 'Everyone: @Everyone, @Alex / @Sam / @Pat');
-assert.deepEqual(groupResult.mentions, ['Everyone', 'Alex', 'Sam', 'Pat']);
+assert.deepEqual(groupResult.mentions.map(m => m.name), ['Everyone', 'Alex', 'Sam', 'Pat']);
 assert.equal(readOpenChatFromDocument(groupDoc)[0].text, groupResult.text, 'Repeated extraction must not add extra prefixes');
 assert.equal(runInNewContext(`(${readOpenChatFromDocument.toString()})(document)[0].text`, { document: groupDoc }), groupResult.text, 'Serialized CDP reader retains formatting');
+
+// Teams' own message object (React props) gives each mention's user ID: a shortened
+// label is still that person, and a full name split into one entry per word is one person.
+const withData = message({ author: 'Dana Cohen', body: [new FakeElement('p', {}, 'Hi '), mention('Guy'), mention('Michaely'), new FakeElement('p', {}, ' and '), mention('Marguerite')] });
+withData['__reactFiber$x1'] = { memoizedProps: {}, return: { memoizedProps: { message: { fromUserId: '8:orgid:dana', mentions: [
+  { itemId: '2', userId: '8:orgid:marguerite', displayName: 'Marguerite', mentionType: 'person' },
+  { itemId: '0', userId: '8:orgid:guy', displayName: 'Guy', mentionType: 'person' },
+  { itemId: '1', userId: '8:orgid:guy', displayName: 'Michaely', mentionType: 'person' },
+] } }, return: null } };
+const dataResult = readOpenChatFromDocument({ querySelectorAll: () => [withData] })[0];
+assert.equal(dataResult.authorId, '8:orgid:dana');
+assert.deepEqual(dataResult.mentions, [{ id: '8:orgid:guy', name: 'Guy Michaely', type: 'person' }, { id: '8:orgid:marguerite', name: 'Marguerite', type: 'person' }]);
+assert.equal(dataResult.text, 'Hi @Guy@Michaely and @Marguerite');
+assert.equal(readOpenChatFromDocument(groupDoc)[0].authorId, null);
 
 const reacted = message({ body: [new FakeElement('p', {}, 'Actual message')] });
 reacted.attrs.set('data-mid', '123');

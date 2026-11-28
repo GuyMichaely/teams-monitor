@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { markReadOnSession, unreadChatsOnSession, readReceipt } from '../src/teams-read-state.mjs';
 
 function fixture({ unread = true, retained = false, hidden = false, update = true, ambiguous = false, twin = false, wrongMenu = false, beforeEval = () => {} } = {}) {
-  const messages = [{ id: '1', author: 'Alex', time: '2026-10-04T00:00:00Z', text: 'hello', mentions: [], reactions: [] }];
+  const messages = [{ id: '1', author: 'Alex', authorId: null, time: '2026-10-04T00:00:00Z', text: 'hello', mentions: [], reactions: [] }];
   const state = { unread, retained, hidden, filtered: true, menu: wrongMenu ? 'other' : null, clicks: 0, composer: 'unsent draft', header: 'Alex', top: 100, messages, filters: [] };
   const row = { id: 'row-1', innerText: 'Alex', querySelector: selector => selector === 'time' ? {} : null,
     getAttribute: attr => attr === 'aria-labelledby' ? `${state.unread ? 'chat_list_unread_text ' : ''}chat-title`

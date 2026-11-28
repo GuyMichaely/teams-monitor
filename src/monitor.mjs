@@ -118,6 +118,72 @@ export async function getFullChatList(port, cancelled = () => false) {
   }
 }
 
+// Runs inside Teams, read-only. Teams' local cache (IndexedDB) knows more than its chat
+// list: hidden and meeting chats, and people with their user IDs (verified live on
+// November 28, 2026: 211 conversations, 8,510 messages). Channels are left out.
+export async function readTeamsCacheInDocument() {
+  const open = name => new Promise((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onupgradeneeded = () => request.transaction.abort(); // never create a database
+  });
+  const all = (db, store) => new Promise((resolve, reject) => {
+    const request = db.transaction(store).objectStore(store).getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const names = (await indexedDB.databases()).map(d => d.name);
+  const conversationsDb = names.find(name => name.includes(':conversation-manager:react-web-client:'));
+  if (!conversationsDb) throw new Error('Teams conversation cache not found');
+  const chats = [], people = new Map(), mine = new Map();
+  const person = (id, name, at, rank) => {
+    name = String(name || '').trim();
+    // Users (8:) and bots (28:) only, with a real name: some senders are chat IDs (19:),
+    // and an unresolved user's name is their raw ID.
+    if (!/^(8|28):/.test(id || '') || !name || /orgid:|^[0-9a-f-]{36}$/i.test(name)) return;
+    const known = people.get(id);
+    if (!known) people.set(id, { id, name, at, rank });
+    else { if (rank < known.rank) Object.assign(known, { name, rank }); known.at = Math.max(known.at, at); }
+  };
+  let db = await open(conversationsDb);
+  try {
+    for (const c of await all(db, 'conversations')) {
+      if (!/@(thread\.v2|unq\.gbl\.spaces)$/.test(c.id || '')) continue;
+      const at = Number(c.lastMessageTimeUtc) || 0;
+      const name = String(c.threadProperties?.topic || '').trim() || c.chatTitle?.shortTitle;
+      if (name) chats.push({ threadId: c.id, name, at });
+      // Profile names (rank 0) beat message display names (rank 1).
+      for (const user of c.chatTitle?.avatarUsersInfo || []) person(user.mri, user.displayName, at, 0);
+    }
+  } finally { db.close(); }
+  for (const name of names.filter(name => name.includes(':replychain-manager:'))) {
+    db = await open(name);
+    try {
+      for (const store of db.objectStoreNames) for (const chain of await all(db, store)) for (const m of Object.values(chain.messageMap || {})) {
+        // Cached messages name the sender in creator (the rendered message object uses fromUserId).
+        const from = m?.creator || m?.fromUserId;
+        if (!from) continue;
+        if (m.isSentByCurrentUser) mine.set(from, (mine.get(from) || 0) + 1);
+        else person(from, m.imDisplayName || m.fromDisplayNameInToken, Number(m.originalArrivalTime) || Date.parse(m.originalArrivalTime) || 0, 1);
+      }
+    } finally { db.close(); }
+  }
+  const me = [...mine.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  return {
+    me,
+    chats: chats.sort((a, b) => b.at - a.at).map(({ threadId, name }) => ({ threadId, name })),
+    people: [...people.values()].filter(p => p.id !== me).sort((a, b) => b.at - a.at).map(({ id, name }) => ({ id, name })),
+  };
+}
+
+/** Teams' local cache: { me, chats: [{ name, threadId }], people: [{ id, name }] }. */
+export async function readTeamsCache(port) {
+  const session = await getChatSession(port);
+  try { return await evalOnPage(session, `(${readTeamsCacheInDocument})()`); }
+  finally { session.close(); }
+}
+
 /**
  * Open `name` and read its recent messages. Returns { chat, messages }.
  * Opening may mark read, but does not guarantee it. markChatRead verifies it.

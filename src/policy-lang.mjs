@@ -14,7 +14,7 @@ export const FUNCTIONS = {
   contains: { signature: 'contains("word or phrase", …)', doc: 'The text contains any of these whole words or phrases, in any case' },
   regex: { signature: 'regex("pattern")', doc: 'The text matches this regular expression, in any case' },
   chat: { signature: 'chat("Chat name", …)', doc: 'The message is in one of these chats' },
-  mentions: { signature: 'mentions(me, "Name", …)', doc: 'The message @mentions any of these people; mentions() is any mention' },
+  mentions: { signature: 'mentions(me, "Name", …)', doc: 'The message @mentions any of these people, however Teams shortens the name; mentions() is any mention' },
 };
 export const NAMES = {
   is_dm: 'In a one-on-one chat',
@@ -278,12 +278,10 @@ export function compile(text) {
 
 // ---- evaluation -----------------------------------------------------------------
 
-// "Dana" (a shortened @mention) and "Dana Cohen" refer to the same person.
-const samePerson = (a, b) => a === b || (!a.includes(' ') && a === b.split(' ')[0]) || (!b.includes(' ') && b === a.split(' ')[0]);
-
 /**
- * facts: { chat, threadId, kind, text, mentions: [normalized names], mentionsMe }.
- * bindings: chat name as written -> Teams chat ID, so renamed chats still match.
+ * facts: { chat, threadId, kind, text, mentions: [{ id, name (normalized label) }], mentionsMe }.
+ * bindings: { chats, people }: names as written -> Teams chat IDs and user IDs, so a
+ * renamed chat still matches and a person matches however their mention is labelled.
  */
 export function evaluate(node, facts, bindings = {}) {
   const value = child => evaluate(child, facts, bindings);
@@ -308,12 +306,17 @@ export function evaluate(node, facts, bindings = {}) {
         case 'contains': return node.patterns.some(pattern => pattern.test(facts.text));
         case 'regex': return node.pattern.test(facts.text);
         case 'chat': return node.args.some(({ value: name }) => {
-          const id = bindings[name];
+          const id = bindings.chats?.[name];
           return id && facts.threadId ? id === facts.threadId : normalize(name) === normalize(facts.chat);
         });
         case 'mentions':
           if (!node.args.length) return facts.mentions.length > 0;
-          return node.args.some(arg => arg.t === 'name' ? facts.mentionsMe : facts.mentions.some(m => samePerson(m, normalize(arg.value))));
+          return node.args.some(arg => {
+            if (arg.t === 'name') return facts.mentionsMe;
+            // A bound name is that person whatever the label shows; any other name needs the exact label.
+            const id = bindings.people?.[arg.value], name = normalize(arg.value);
+            return facts.mentions.some(m => id && m.id ? m.id === id : m.name === name);
+          });
       }
   }
   return false;

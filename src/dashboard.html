@@ -83,6 +83,7 @@
     background: #1b1f26; border: 1px solid #3a424e; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
   .completions li { display: flex; gap: 12px; justify-content: space-between; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
   .completions li.selected { background: #1f4f73; }
+  .completions li.sep { cursor: default; margin: 4px 0 2px; padding: 4px 10px 0; border-top: 1px solid #3a424e; color: var(--muted); font-size: 11px; }
   .completions b { color: var(--accent); font-weight: 700; } .completions li.selected b { color: #fff; }
   .c-label { overflow: hidden; text-overflow: ellipsis; } .c-detail { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   details.syntax { margin-top: 6px; font-size: 12px; } details.syntax ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
@@ -209,7 +210,7 @@ let token = "";
 try { token = localStorage.guiToken || ""; } catch {}
 const CATEGORIES = ["alerts", "errors", "log"];
 let filters = new Set(CATEGORIES), events = [], overviewData = null, lastCompletedAt = null;
-let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], people: [], loadedAt: null };
+let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], otherChats: [], people: [], loadedAt: null };
 
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const when = iso => {
@@ -297,7 +298,7 @@ function eventHtml(e) {
   if (e.kind === "alert") return messageHtml(e, e.at, alertResult(e.alert, "Delayed alert sent"));
   if (e.kind === "alert_cancelled") return messageHtml(e, e.at, '<div class="result muted">Delayed alert cancelled · ' + escapeHtml(e.reason || "") + "</div>");
   const system = { started: "Monitor started", stopped: "Monitor stopped", recovered: e.message,
-    chats_loaded: "Loaded " + e.count + " chats from Teams", chats_cancelled: "Chat list reload cancelled; kept the previous list" }[e.kind];
+    chats_loaded: "Loaded " + e.count + " chats from Teams" + (e.people === undefined ? "" : ", " + e.otherChats + " more from its cache, and " + e.people + " people"), chats_cancelled: "Chat list reload cancelled; kept the previous list" }[e.kind];
   const text = e.kind === "error" ? (e.chat ? e.chat + ": " : "") + e.error : system || e.kind;
   return '<li class="event ' + (e.kind === "error" ? "error" : "system") + '"><div class="time">' + escapeHtml(when(e.at)) + '</div><div class="text">' + escapeHtml(text) + "</div></li>";
 }
@@ -366,13 +367,20 @@ function highlightHtml(text, error = null, caret = -1) {
 }
 
 // Chat names that are not in the chat list, or that several chats share, still work
-// (matched by name), but deserve a warning.
-function chatWarnings(names, bindings = {}) {
+// (matched by name), but deserve a warning. So do people the people list doesn't
+// know, or shares between several people: those match only the exact mention label.
+const allChats = () => [...chatList.chats, ...(chatList.otherChats || [])];
+function nameWarnings({ chats, people }, draft) {
   const warnings = [];
-  for (const name of new Set(names)) {
-    const found = chatList.chats.filter(chat => lang.normalize(chat.name) === lang.normalize(name));
-    if (!found.length && !bindings[name]) warnings.push("“" + name + "” isn't in your chat list; it matches a chat with exactly that name.");
-    if (found.length > 1 && !found.some(chat => chat.id === bindings[name])) warnings.push(found.length + " chats are named “" + name + "”; this matches all of them.");
+  for (const name of new Set(chats)) {
+    const found = allChats().filter(chat => lang.normalize(chat.name) === lang.normalize(name)), bound = draft.chats?.[name];
+    if (!found.length && !bound) warnings.push("“" + name + "” isn't in your chat list; it matches a chat with exactly that name.");
+    if (found.length > 1 && !found.some(chat => chat.id === bound)) warnings.push(found.length + " chats are named “" + name + "”; this matches all of them.");
+  }
+  for (const name of new Set(people)) {
+    const found = (chatList.people || []).filter(person => lang.normalize(person.name) === lang.normalize(name)), bound = draft.people?.[name];
+    if (!found.length && !bound) warnings.push("“" + name + "” isn't in your people list; it matches only mentions shown exactly as “" + name + "”.");
+    if (found.length > 1 && !found.some(person => person.id === bound)) warnings.push(found.length + " people are named “" + name + "”; this matches only mentions shown exactly as that name.");
   }
   return warnings;
 }
@@ -393,10 +401,14 @@ function completionItems(context) {
       ...Object.entries(lang.NAMES).map(([name, doc]) => ({ label: name, detail: doc, insert: name })),
     ], context.query, startsRight);
   }
-  if (context.call === "chat")
-    return ranked(chatList.chats.map(chat => ({ label: chat.name, detail: KIND_LABELS[chat.kind] || "", value: chat.name })), context.query);
+  if (context.call === "chat") {
+    // Teams' own chat list first, in Teams' order; then chats only Teams' cache knows.
+    const entry = chat => ({ label: chat.name, detail: chatKindLabel(chat), value: chat.name });
+    const listed = ranked(chatList.chats.map(entry), context.query), others = ranked((chatList.otherChats || []).map(entry), context.query);
+    return listed.length && others.length ? [...listed, { separator: true, label: "Not in Teams' chat list" }, ...others] : [...listed, ...others];
+  }
   if (context.call === "mentions")
-    return ranked([...(context.kind === "arg" ? [me] : []), ...(chatList.people || []).map(name => ({ label: name, detail: "", value: name }))], context.query);
+    return ranked([...(context.kind === "arg" ? [me] : []), ...(chatList.people || []).map(person => ({ label: person.name, detail: "", value: person.name }))], context.query);
   return [];
 }
 
@@ -415,7 +427,7 @@ function conditionEditor(draft, onChange) {
   function paint() {
     const text = input.value;
     let error = null, warnings = [];
-    try { warnings = chatWarnings(lang.compile(text).chats, draft.chats); } catch (e) { error = e; }
+    try { warnings = nameWarnings(lang.compile(text), draft); } catch (e) { error = e; }
     view.innerHTML = highlightHtml(text, showErrors ? error : null, menu.hidden ? -1 : input.selectionStart);
     // Nothing to report while a suggestion is still being picked.
     status.replaceChildren(...(showErrors && error ? [el("div", { class: "fail" }, "Line " + error.line + ", col " + error.col + ": " + error.message)] : []),
@@ -430,6 +442,7 @@ function conditionEditor(draft, onChange) {
   }
   function renderMenu() {
     menu.replaceChildren(...items.map((item, index) => {
+      if (item.separator) return el("li", { class: "sep", onmousedown: event => event.preventDefault() }, item.label);
       const label = el("span", { class: "c-label" });
       [...item.label].forEach((ch, i) => label.append(item.match.indexes.includes(i) ? el("b", {}, ch) : ch));
       return el("li", { class: index === selected ? "selected" : "", onmousedown: event => { event.preventDefault(); accept(item); } },
@@ -442,7 +455,7 @@ function conditionEditor(draft, onChange) {
     context = lang.completionContext(input.value, input.selectionStart)
       || (force ? { kind: "name", from: input.selectionStart, to: input.selectionStart, query: "", call: null } : null);
     items = context && (force || context.kind !== "name" || context.query) ? completionItems(context) : [];
-    selected = 0;
+    selected = items[0]?.separator ? 1 : 0;
     menu.hidden = !items.length;
     paint();
     if (items.length) { renderMenu(); place(); }
@@ -494,7 +507,8 @@ function conditionEditor(draft, onChange) {
     if (menu.hidden) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      selected = (selected + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      const step = event.key === "ArrowDown" ? 1 : items.length - 1;
+      do selected = (selected + step) % items.length; while (items[selected].separator); // the separator isn't a choice
       renderMenu();
     } else if (event.key === "Tab" && !event.shiftKey) { event.preventDefault(); accept(items[selected]); }
     else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
@@ -517,7 +531,8 @@ function syntaxHelp() {
       el("li", {}, code("and  or  not"), " (also ", code("&&  ||  !"), "), ", code("== != ^ | &"), ", parentheses; ", code("#"), " starts a comment"),
       el("li", {}, "Precedence is Python's, lowest first: or, and, not, == and != (chained, as in Python), |, ^, &. ", code("!"), " binds tightest."),
       el("li", {}, "Strings use \"…\" or '…'; ", code('r"…"'), " keeps backslashes as written, handy for regex."),
-      el("li", {}, "Tab accepts a suggestion; Ctrl+Space shows suggestions. Inside ", code('chat("…")'), ", type any part of a chat's name.")));
+      el("li", {}, "Tab accepts a suggestion; Ctrl+Space shows suggestions. Inside ", code('chat("…")'), " or ", code("mentions(…)"), ", type any part of a name."),
+      el("li", {}, code('mentions("Name")'), " matches that person however Teams shows the mention (\"@Dana\" for Dana Cohen). A name not in your people list matches only a mention shown exactly that way.")));
 }
 
 function policyEditor() {
@@ -607,10 +622,12 @@ async function loadPolicies() {
 }
 
 const KIND_LABELS = { dm: "DM", group: "Group chat" };
+const chatKindLabel = chat => chat.id?.includes("meeting_") ? "Meeting chat" : KIND_LABELS[chat.kind] || "";
 async function loadChats() {
   chatList = await api("/api/chats");
-  $("chatOptions").replaceChildren(...chatList.chats.map(chat => el("option", { value: chat.name }, KIND_LABELS[chat.kind] || "")));
-  $("chatListState").textContent = chatList.loadedAt ? chatList.chats.length + " chats · loaded " + when(chatList.loadedAt) : "Not loaded yet";
+  $("chatOptions").replaceChildren(...allChats().map(chat => el("option", { value: chat.name }, chatKindLabel(chat))));
+  $("chatListState").textContent = chatList.loadedAt ? chatList.chats.length + " chats, " + chatList.otherChats.length + " more from Teams' cache, "
+    + chatList.people.length + " people · loaded " + when(chatList.loadedAt) : "Not loaded yet";
   $("chatListSummary").textContent = "Show chats (" + chatList.chats.length + ")";
   $("chatListItems").replaceChildren(...chatList.chats.map(chat =>
     el("li", {}, chat.name, KIND_LABELS[chat.kind] ? el("span", { class: "chip" }, KIND_LABELS[chat.kind]) : null)));
@@ -638,7 +655,7 @@ async function watchReload() {
   finally { watching = false; }
   if (reloadCancelled) { reloadCancelled = false; return; }
   if (reloadBefore === undefined) return;
-  stickyNotice(chatList.loadedAt !== reloadBefore ? "Loaded " + chatList.chats.length + " chats from Teams." : "The chat list didn't load; see Errors on the Main tab.");
+  stickyNotice(chatList.loadedAt !== reloadBefore ? "Loaded " + chatList.chats.length + " chats and " + chatList.people.length + " people from Teams." : "The chat list didn't load; see Errors on the Main tab.");
   reloadBefore = undefined;
 }
 async function reloadClicked() {
@@ -661,7 +678,7 @@ let tryTimer = null, trySeq = 0;
 function scheduleTry() { clearTimeout(tryTimer); tryTimer = setTimeout(tryMessage, 250); }
 async function tryMessage() {
   const name = $("tryChat").value.trim();
-  const chat = chatList.chats.find(c => c.name === name);
+  const chat = allChats().find(c => c.name === name);
   // A draft without a name yet can still be tried.
   const draft = editing && { ...editing.draft, name: editing.draft.name.trim() || "Unsaved policy" };
   const list = !editing ? policies : editing.index < 0 ? [...policies, draft] : policies.map((p, i) => i === editing.index ? draft : p);

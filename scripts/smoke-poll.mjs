@@ -12,7 +12,7 @@ import { chatListRequested, clearChatListRequest, readChatList, requestChatList 
 const config = { pollIntervalMs: 1000, alerts: { transport: 'fcm', mentionNames: ['Guy Michaely', 'Guy'] } };
 const startedAt = new Date(Date.now() - 60_000).toISOString();
 const at = offsetMs => new Date(Date.now() + offsetMs).toISOString();
-const DM = '19:a_b@unq.gbl.spaces', GROUP = '19:x@thread.v2';
+const DM = '19:a_b@unq.gbl.spaces', GROUP = '19:x@thread.v2', ME = '8:orgid:me';
 
 function fakeTeams(chats) {
   const marked = [];
@@ -35,7 +35,8 @@ const chats = {
   ] },
   'Project X': { threadId: GROUP, messages: [
     { id: 'p1', author: 'Dana', time: at(-900), text: 'standup moved' },
-    { id: 'p2', author: 'Dana', time: at(-800), text: '@Guy Michaely please fail review', mentions: ['Guy Michaely'] },
+    // Before the chat list (and so my user ID) is known, my mention names match by exact label.
+    { id: 'p2', author: 'Dana', time: at(-800), text: '@Guy Michaely please fail review', mentions: [{ id: ME, name: 'Guy Michaely' }] },
   ] },
   Broken: { threadId: '19:broken@thread.v2', fail: true },
 };
@@ -94,7 +95,9 @@ assert.equal((await readPoll()).status, 'completed');
 // A single failed poll (Teams stalling for a moment) is still logged, then its recovery.
 let blipCalls = 0;
 const ZOE = '19:zoe@thread.v2';
-const blip = { ...io, chatList: async () => [{ name: 'Zoe Group', threadId: ZOE }, { name: 'Alex Smith', threadId: DM }, { name: 'Guy Michaely (You)', threadId: '48:notes' }], unread: async () => { blipCalls++; if (blipCalls === 1) throw Error('Teams blinked'); return []; } };
+const blip = { ...io, chatList: async () => [{ name: 'Zoe Group', threadId: ZOE }, { name: 'Alex Smith', threadId: DM }, { name: 'Guy Michaely (You)', threadId: '48:notes' }],
+  teamsCache: async () => ({ me: ME, chats: [{ name: 'Old standup', threadId: '19:meeting_a@thread.v2' }, { name: 'Zoe Group', threadId: ZOE }], people: [{ id: '8:orgid:dana', name: 'Dana Levi' }, { id: ME, name: 'Guy Michaely' }] }),
+  unread: async () => { blipCalls++; if (blipCalls === 1) throw Error('Teams blinked'); return []; } };
 const stopBlip = setInterval(() => { if (blipCalls >= 3) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
 await run({ io: blip, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopBlip));
 const blipStart = readEvents().findIndex(e => e.kind === 'started');
@@ -104,11 +107,25 @@ assert.equal(blipEvents.filter(e => e.kind === 'recovered').length, 1, JSON.stri
 
 // With no chat list yet, the first run loads it from Teams in Teams' order; the self-chat is left out.
 assert.deepEqual(readChatList().chats.map(c => [c.name, c.kind]), [['Zoe Group', 'group'], ['Alex Smith', 'dm']]);
-assert(blipEvents.some(e => e.kind === 'chats_loaded' && e.count === 2));
+assert(blipEvents.some(e => e.kind === 'chats_loaded' && e.count === 2 && e.otherChats === 1 && e.people === 1));
+// Teams' cache adds chats outside its chat list, people with user IDs (never me), and my ID.
+assert.deepEqual(readChatList().otherChats.map(c => c.name), ['Old standup']);
+assert.deepEqual(readChatList().people, [{ id: '8:orgid:dana', name: 'Dana Levi' }]);
+assert.equal(readChatList().me, ME);
 assert(!chatListRequested(), 'the request is cleared once loaded');
 // Chats seen unread while polling move to the top (new ones are added), as in Teams.
 await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 assert.deepEqual(readChatList().chats.map(c => c.name), ['Alex Smith', 'Project X', 'Broken', 'Zoe Group']);
+
+// With my user ID known, mentions(me) goes by ID: a shortened label is still me, another Guy is not.
+delivered.length = 0;
+chats['Project X'].messages.push({ id: 'p5', author: 'Dana', time: at(0), text: '@GM look', mentions: [{ id: ME, name: 'GM' }] },
+  { id: 'p6', author: 'Dana', time: at(0), text: '@Guy (the other one) look', mentions: [{ id: '8:orgid:other', name: 'Guy' }] });
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+const byId = Object.fromEntries(readEvents().filter(e => e.kind === 'message').map(e => [e.text, e.policies]));
+assert.deepEqual(byId['@GM look'], ['Mentions of me']);
+assert.deepEqual(byId['@Guy (the other one) look'], ['My name']);
+assert.deepEqual(delivered.map(a => a.text), ['@GM look', '@Guy (the other one) look']);
 
 // Cancelling a reload (the dashboard deletes the request) stops the load and keeps the old list.
 const listBefore = JSON.stringify(readChatList());
@@ -161,4 +178,4 @@ assert.equal(cancelOrphanedAlerts('Monitor stopped before the alert was due'), 1
 assert.equal(readEvents().find(e => e.kind === 'alert_cancelled').text, 'left behind');
 assert.equal(delivered.length, 1);
 
-console.log('Poll loop: DM/mention alerts, self/backlog skipping, dedupe across reloads, error logging, mark-read, outage dedupe, single-poll failure logging, chat list loading in Teams order and cancelling, delayed and cancelled alerts and stop passed.');
+console.log('Poll loop: DM/mention alerts, self/backlog skipping, dedupe across reloads, error logging, mark-read, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');

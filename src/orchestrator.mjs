@@ -47,13 +47,14 @@ export function hardStop({ maxHeartbeatAgeMs = 120000 } = {}) {
 
 /** Real Teams access over CDP. Loaded lazily so tests can inject fakes. */
 export async function teamsIO() {
-  const { getUnreadChats, readChat, markChatRead, getFullChatList } = await import('./monitor.mjs');
+  const { getUnreadChats, readChat, markChatRead, getFullChatList, readTeamsCache } = await import('./monitor.mjs');
   const { readReceipt } = await import('./teams-read-state.mjs');
   return {
     unread: () => getUnreadChats(),
     read: (chat, threadId) => readChat(chat, 15, undefined, threadId),
     markRead: (chat, messages, threadId) => markChatRead(chat, readReceipt(messages), undefined, undefined, threadId),
     chatList: cancelled => getFullChatList(undefined, cancelled),
+    teamsCache: () => readTeamsCache(),
   };
 }
 
@@ -66,6 +67,7 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
   const policies = policiesOf(config);
   const unread = await io.unread();
   rememberChats(unread);
+  const meId = readChatList()?.me || null; // my Teams user ID, for mentions(me)
   for (const chat of unread) {
     let messages;
     try { ({ messages } = await io.read(chat.name, chat.threadId)); }
@@ -80,7 +82,7 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
       if (!markSeen(state, chat.name, message)) continue;
       if (!(Date.parse(message.time) >= Date.parse(startedAt))) continue;
       poll.state.handled++;
-      const facts = messageFacts({ chat: chat.name, threadId: chat.threadId, message, me });
+      const facts = messageFacts({ chat: chat.name, threadId: chat.threadId, message, me, meId });
       // My own messages (and the self-chat) never alert; see isSelf.
       const { matched, delaySeconds } = facts.kind === 'self' || isSelf(message.author, me)
         ? { matched: [], delaySeconds: null } : matchPolicies(policies, facts);
@@ -150,7 +152,15 @@ export async function run({ io, deliver = sendAlert, signal, configLoader = load
       if (io.chatList && chatListRequested()) {
         chatListTried = true;
         // The dashboard cancels by deleting the request; the old list is kept.
-        try { logEvent({ kind: 'chats_loaded', count: saveChatList(await io.chatList(() => !chatListRequested() || stopped())) }); }
+        try {
+          const rows = await io.chatList(() => !chatListRequested() || stopped());
+          // People and cache-only chats; the chat list is still saved if this fails.
+          let cache = null;
+          if (io.teamsCache) try { cache = await io.teamsCache(); }
+          catch (error) { logEvent({ kind: 'error', error: `Could not read people and other chats from Teams' cache: ${errorText(error)}` }); }
+          const saved = saveChatList(rows, cache);
+          logEvent({ kind: 'chats_loaded', count: saved.chats, otherChats: saved.otherChats, people: saved.people });
+        }
         catch (error) {
           if (error.cancelled) logEvent({ kind: 'chats_cancelled' });
           else logEvent({ kind: 'error', error: `Could not load the Teams chat list: ${errorText(error)}` });

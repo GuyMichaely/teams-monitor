@@ -7,7 +7,7 @@ import { logEvent } from '../src/state.mjs';
 import { FCM_REGISTRATION_FILE } from '../src/fcm-registration.mjs';
 import { DASHBOARD_PAGE } from '../src/dashboard-page.mjs';
 import { CONFIG_FILE } from '../src/local-paths.mjs';
-import { requestChatList } from '../src/chat-list.mjs';
+import { requestChatList, saveChatList } from '../src/chat-list.mjs';
 
 process.env.GUI_SMOKE_TOKEN = 'gui-token';
 const config = await loadConfig();
@@ -82,21 +82,30 @@ try {
   assert.equal(invalid.status, 400);
   assert.equal(invalid.body.error, 'Policy 1 (X): line 1, col 20: invalid regex: missing )');
   assert.equal(await readFile(CONFIG_FILE, 'utf8'), before, 'an invalid save leaves the config alone');
+  // As the monitor saves it: Teams' chat list and its cache (people with user IDs, my ID).
+  const ME_GUID = '11111111-1111-1111-1111-111111111111', DANA_GUID = '22222222-2222-2222-2222-222222222222';
+  const DANA_DM = `19:${ME_GUID}_${DANA_GUID}@unq.gbl.spaces`, DANA_ID = '8:orgid:' + DANA_GUID;
+  saveChatList([{ name: 'Dana Cohen', threadId: DANA_DM }], { me: '8:orgid:' + ME_GUID,
+    chats: [{ name: 'Standup', threadId: '19:meeting_x@thread.v2' }, { name: 'Dana Cohen', threadId: DANA_DM }], people: [{ id: '8:orgid:alex', name: 'Alex Smith' }] });
   const mine = [{ id: 'later', name: 'Later', delaySeconds: 90, when: 'is_group and not contains("lunch")' },
     { id: 'dana', name: 'Dana', delaySeconds: 30, when: 'mentions("Dana Cohen")' }];
   assert.equal((await json('/api/policies', 'PUT', { policies: mine })).status, 200);
-  assert.deepEqual((await loadConfig()).alerts.policies, mine);
+  assert.deepEqual((await loadConfig()).alerts.policies, [mine[0], { ...mine[1], people: { 'Dana Cohen': DANA_ID } }], 'a DM contact binds to their user ID');
   assert.equal((await json('/api/policies')).body.usingDefaults, false);
   const tried = (await json('/api/policies/try', 'POST', { policies: mine, sample: { chatId: '19:x@thread.v2', chatName: 'Project X', text: 'review please' } })).body;
   assert.deepEqual(tried, { ok: true, matched: [{ id: 'later', name: 'Later', delaySeconds: 90 }], delaySeconds: 90 });
   assert.equal((await json('/api/policies/try', 'POST', { policies: mine, sample: { chatId: '19:x@thread.v2', chatName: 'Project X', text: 'lunch?' } })).body.delaySeconds, null);
-  // The sample's mentions box: "me" and other people's names.
-  assert.equal((await json('/api/policies/try', 'POST', { policies: mine, sample: { chatName: 'Alex', text: 'lunch?', mentions: 'me, Dana' } })).body.delaySeconds, 30);
+  // The sample's mentions box: "me" and other people's names; a name not in the people list is just a label.
+  assert.equal((await json('/api/policies/try', 'POST', { policies: mine, sample: { chatName: 'Alex', text: 'lunch?', mentions: 'me, Dana Cohen' } })).body.delaySeconds, 30);
+  assert.equal((await json('/api/policies/try', 'POST', { policies: mine, sample: { chatName: 'Alex', text: 'lunch?', mentions: 'Dana' } })).body.delaySeconds, null);
   assert.equal((await json('/api/policies/try', 'POST', { policies: [{ id: 'm', name: 'M', delaySeconds: 0, when: 'mentions(me)' }], sample: { text: 'hi', mentions: 'me' } })).body.delaySeconds, 0);
   assert.equal((await json('/api/policies/try', 'POST', { policies: 'nope', sample: {} })).status, 400);
 
   // The chat list comes from the monitor; asking for a reload needs a running monitor.
-  assert.deepEqual((await json('/api/chats')).body, { loadedAt: null, chats: [], requested: false, people: ['Alex'] }, 'authors seen in the log are offered for mentions');
+  const chats = (await json('/api/chats')).body;
+  assert.deepEqual({ ...chats, loadedAt: typeof chats.loadedAt }, { loadedAt: 'string', requested: false,
+    chats: [{ id: DANA_DM, name: 'Dana Cohen', kind: 'dm' }], otherChats: [{ id: '19:meeting_x@thread.v2', name: 'Standup', kind: 'group' }],
+    people: [{ id: DANA_ID, name: 'Dana Cohen' }, { id: '8:orgid:alex', name: 'Alex Smith' }] }, 'DM contacts first, then people from Teams\' cache; my own ID stays on the PC');
   assert.equal((await json('/api/chats/refresh', 'POST')).status, 409);
   // Cancelling deletes the request the monitor is working on; the list itself is untouched.
   requestChatList();
