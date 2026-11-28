@@ -140,6 +140,12 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+        findViewById<Button>(R.id.btn_kill).setOnClickListener { RunControl.kill(this) }
+        findViewById<Button>(R.id.btn_start).setOnClickListener {
+            RunControl.start(this)
+            refreshRunState()
+            refreshStatus()
+        }
         findViewById<Button>(R.id.btn_test_alarm).setOnClickListener {
             if (AlertNotifier.isAlarmPlaying()) {
                 AlertNotifier.stopAlarm("test_button")
@@ -328,8 +334,10 @@ class MainActivity : AppCompatActivity() {
             this, statusReceiver, IntentFilter(AlertState.ACTION_STATUS),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        NotificationTransport.sync(this)
+        // A killed app stays killed until Start, so looking at it does not take FCM from TM MVP.
+        if (!RunControl.isKilled(this)) NotificationTransport.sync(this)
         prefs.observe(settingsListener)
+        refreshRunState()
         refreshStatus()
         refreshTestButton()
         refreshToggles()
@@ -370,6 +378,12 @@ class MainActivity : AppCompatActivity() {
         b.setTextColor(0xFFFFFFFF.toInt())
     }
 
+    private fun refreshRunState() {
+        val killed = RunControl.isKilled(this)
+        findViewById<View>(R.id.killed_banner).visibility = if (killed) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btn_kill).visibility = if (killed) View.GONE else View.VISIBLE
+    }
+
     private fun refreshStatus() {
         val conn = when (AlertState.connection) {
             AlertState.Connection.CONNECTED -> "connected"
@@ -399,7 +413,8 @@ class MainActivity : AppCompatActivity() {
             }
             status.setSpan(ForegroundColorSpan(color), start, status.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        findViewById<TextView>(R.id.conn_status).text = status
+        findViewById<TextView>(R.id.conn_status).text =
+            if (RunControl.isKilled(this)) getString(R.string.status_killed) else status
         findViewById<TextView>(R.id.server).text =
             "Server: ${prefs.serverUrl.ifBlank { "(not set)" }}"
         findViewById<TextView>(R.id.last_alert).text =

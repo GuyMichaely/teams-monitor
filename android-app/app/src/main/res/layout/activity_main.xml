@@ -5,6 +5,31 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/killed_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#5D4037"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/killed_warning"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_start"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/start" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/dnd_banner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -113,6 +138,15 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/test_alarm" />
+
+            <Button
+                android:id="@+id/btn_kill"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#B71C1C"
+                android:textColor="#FFFFFF"
+                android:text="@string/kill" />
 
             <TextView
                 android:layout_width="match_parent"

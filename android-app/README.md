@@ -21,6 +21,10 @@ The app converts the HTTPS URL to the WSS alert endpoint when WebSocket is wante
 
 Alerts can show a notification and/or play the alarm stream. Do Not Disturb bypass requires notification-policy access. There is deliberately no boot receiver; after reboot, open the app once.
 
+## Kill and Start
+
+Only one of TM and TM MVP (the MVP stack's app, built from the `mvp` branch) should be active. **Kill** on the main screen switches off the app's FCM receiver (so an FCM message cannot even start the app), cancels its background work, stops the WebSocket service and ends the app. Android keeps the receiver switched off; that is the killed state, with no setting of its own and no protocol change. Opening a killed app shows a Killed banner and does not sync, so looking at it does not take FCM from the other app; **Start** switches FCM back on and syncs, which makes this app the active one.
+
 ## Delivery and recovery behavior
 
 ### FCM
