@@ -1,0 +1,344 @@
+# Agent mode: design decisions
+
+The record of the agent design rounds held with the user before any implementation. Nothing here is built yet, except the phone and PC failure work in "Done already". Rounds 1 and 2 are decided. Rounds 3 and 4 are still to come. The user's rule: a round isn't left until all of its decisions are made.
+
+Each decision is marked with who decided it when that matters:
+- **(user)**: the user decided it.
+- **(agreed)**: Claude proposed it, and the user accepted it or didn't object when asked.
+- **Rejected / dropped**: considered and turned down, kept so it isn't proposed again.
+
+Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran November 28–29, and round 2 on November 29.
+
+## Goal
+
+- **The goal (user):** a full agent that acts on the user's behalf and that the user can also talk to.
+- **First build (user):** "B" first: triage plus assistant. It sees new Teams messages, decides alerts, and acts with its tools.
+- **Not yet (user):** talking to the agent ("giving the agent life later"). No dashboard chat, no "From the agent" thread, and no resuming its sessions.
+- **The system usually runs while the user is away (user).** When the user is active, they'd normally stop the system: stopping means "I'm taking over".
+
+## Round 1: what the agent is
+
+### Harness and interface
+
+- **Our own small harness interface (user):** start a session, send a message, stream events, cancel, approval requests. The user wants to use several harnesses: Claude Code, Codex, and possibly others.
+- **First adapter: the Claude Agent SDK, `@anthropic-ai/claude-agent-sdk` (user).**
+- **Later adapters (agreed):**
+  - Codex, through `codex app-server` (Codex running as a server, driven over JSON-RPC on stdin/stdout, the way its VS Code extension works).
+    - Not through Codex's SDK, which wraps the non-interactive mode and probably can't pause for an approval.
+  - An ACP (Agent Client Protocol) adapter as a catch-all for Gemini, opencode and others, accepting its gaps.
+- **Why not ACP first:** compared with the Claude Agent SDK, ACP has:
+  - no system-prompt field;
+  - only an unstable way to choose the model;
+  - no upfront tool rules (only per-call permission requests);
+  - tools only as a separate MCP server;
+  - no standard usage reporting;
+  - no way to feed a message into a running turn.
+- **Not the OpenAI Agents SDK:** it is an API framework without the Codex harness, so it has no shell and no sandbox.
+- **Dependencies (user):** the zero-npm-dependencies rule is dropped for the agent part.
+- **On this PC:** neither `claude` nor `codex` is on PATH. `gemini` and `opencode` are installed.
+  - **Unverified:** how the SDK gets a Claude Code runtime and login here. Check it in the spike.
+- **Configuration (agreed):** the agent's model, prompt and allowed tools are config, so a future triage layer is mostly another config entry.
+- **MCP compared with a .md file or skills:** MCP was kept because it gives permissions per tool, needs no shell, and works in every harness. With the Agent SDK our tools are in-process functions; there's no separate MCP process.
+- **Permission prompts belong to the harness, not to MCP:**
+  - Claude Code CLI: `--permission-prompt-tool`
+  - Agent SDK: the `canUseTool` callback
+  - Codex app-server: approval requests over JSON-RPC
+
+### Runner
+
+- **The runner runs inside the monitor process (agreed).** The user said it might not need its own process, and didn't object to this.
+  - The harness is a child process, so a harness crash can't take the monitor down.
+  - Teams tools are direct function calls into the monitor, queued between polls, with no HTTP relay.
+  - The accepted cost: a runner bug could stall polling. Split it out only if that actually happens.
+- **The harness process is alive only during a work session (user's question, confirmed).** It starts when there's work and exits when the agent is done with nothing queued.
+
+### Context per turn
+
+- **Every turn gets (user):**
+  - the user's **profile**: text the user writes and edits, like `CLAUDE.md`/`AGENTS.md`;
+  - **`MEMORY.md`**;
+  - the **new messages**;
+  - the **N earlier messages of each chat**, marked as already seen. N is a Setup-tab setting, default 10.
+- **More history** comes from the reading tools (round 2).
+- **The runner puts the profile and memory into each turn itself**, rather than relying on each harness's own memory loading, so it works the same for every harness.
+
+### Memory
+
+- **One file, `MEMORY.md`, holds the memories themselves; it's not an index (user).**
+- **The agent edits it freely** with its own file tools, with no approval (user).
+- **The agent home folder is a local git repository (user).** Every change to memory or the profile becomes a commit.
+  - Commit once per work session (round 2): its response to a batch, plus the messages that arrived before its final response.
+- **The profile is read-only for the agent (user, round 2).**
+- **Split `MEMORY.md`** into an index plus topic files, as Claude Code does, only if it gets unwieldy.
+- **Rejected:**
+  - an injection cap, a maximum amount of memory text per prompt (user);
+  - any consolidation or tidying mechanism (user: "overengineered");
+  - `remember`/`forget` tools instead of file edits (user: "the agent would just edit as it pleases");
+  - per-chat continuation (`keep_context`). Memory replaces it, because context spans chats (user).
+
+### Sessions and batching
+
+- **One agent (user).**
+- **One prompt per batch:** everything a poll picks up goes into one prompt (user).
+- **Messages that arrive mid-session** are fed into the running session through the SDK's streaming input, the way a user can message Claude while it works (user).
+  - **Unverified:** whether they land between tool calls or only after the turn.
+- **A work session lasts while there is work.** The next batch after it ends starts a fresh session from the profile, memory and history (agreed).
+- **Subagents** are the harness's own choice; we build nothing for them (agreed).
+- **No parallel turns:** the user's model is one agent juggling several things, like a person.
+
+### Modes and fallback
+
+- **Policy mode and agent mode (user).**
+- **Fallback is per message (user):** when the agent crashes, can't be reached, errors or times out, the policies handle that message.
+- **No global switch (user):** every new message tries the agent again.
+  - The user's words: keep trying for future messages "insofar as errors aren't costing my usage limits". Retries for any one message are bounded ("up to a point"); the exact number isn't decided.
+- **Work done past a limit is thrown out, and the fallback policies handle the message (user).**
+  - Caveat noted at the time: an action already taken, such as a sent message or a command that ran, can't be undone.
+- **Dry run (user):** the agent's write calls need the user's approval.
+  - Alerts to the phone and memory edits don't need approval.
+  - A failure in dry run is only logged.
+  - No policy shadow run alongside it: the user tests this in real time.
+- **Agent failures are logged on the PC like other events (user).** No dashboard banner, and nothing sent to the phone while the policies still deliver.
+
+### Time limits: stuck detection, not response limits
+
+- **No response time limit (user).**
+- **Stuck detection uses the SDK's event stream and hooks,** not "no event for N seconds" (user asked for it to be less heuristic). The states:
+
+| State | Nudge (queued message the agent reads when it can) | Steer (interrupt plus message) | Stop and fall back |
+|---|---|---|---|
+| Model generating (tokens flowing) | — | — | never |
+| Tool running (hooks give start and end) | 5 min | 10 min | 15 min |
+| Waiting for the API (including startup) | — | — | 15 min |
+| Nothing happening (process alive, no state) | — | — | 15 min |
+
+- **All of these are Setup-tab settings (user).**
+- **Generating never times out:** tokens flowing means it's working, and each step is bounded by the model's maximum output length.
+- Nudge and steer only exist while a tool runs; in the other states nothing reads messages.
+- The defaults were first proposed as 3 min (API) and 1 min (nothing). The user set both to 15.
+
+### Two-layer triage and worker
+
+- **Not now (user).** Nothing to decide yet. The user's long-term picture: a model that triages and guards against prompt injection, passing real work to a second model. The user left open whether that's a subagent inside one harness or separate agents in our architecture.
+- **Claude's recommendation (not decided):** architectural separation. A cheap triage agent whose only tools are `notify`, `read` and `escalate(task)`. The runner starts a worker only on `escalate`, handing it the triage agent's task text rather than the raw message, so our code enforces the boundary, not a prompt.
+
+### Data and risk
+
+- **Work data (user):** "everything is allowed and within limits". No chats are excluded.
+- **Prompt injection (user):** the risk is accepted for now. Approvals are the barrier.
+
+### Done already (built from round 1, MVP only)
+
+The phone's failure alarms and Events screen, and the PC's `monitor_down` event, are built and described in AGENTS.md (Android app section). They are not repeated here.
+
+## Round 2: capabilities
+
+### General
+
+- **Every ability is a tool** our runner defines. Its code runs in the monitor process, and anything touching Teams is queued between polls.
+- **Tools take chats, people and messages by ID (agreed).** `lookup` is the only way to turn names into IDs, so ambiguous names are handled in one place.
+- **Plain text only (user).** No markdown.
+- **Microsoft Graph is out (user):** "it won't work with this Microsoft account".
+  - Microsoft's Teams MCP server (Work IQ / Agent 365, a preview needing tenant setup and probably Copilot licensing) and the community `floriscornel/teams-mcp` (Graph with admin consent) were looked at only as interface models.
+  - The user's verdict: if ours is sufficient, that's fine.
+  - Ours covers their tools, and adds the chat-management ones Microsoft's server has.
+- **Our own message format, not Graph's (agreed).** Graph's is wordy and we'd have to convert to it anyway:
+
+```
+{ id, chat, time, from: {id, name}, text, replyTo?, mentions?, reactions: [{emoji, by}], attachments: [{id, name}], edited?, deleted? }
+```
+
+  `text` is plain text, converted from Teams' HTML when read.
+
+### Reading
+
+- **Source (user):** Teams' local IndexedDB cache wherever it has the data. Teams' own web API, called from inside the Teams page, only for history older than the cache.
+- **Ruled out:** opening the chat and scrolling, which means clicks in the user's Teams window and gets in the way of the poll.
+- **Measured on November 28–29, 2026** (counts and timestamps only, no message text):
+  - **Fresh:** all 34 chats active in the last 30 days had cached messages, and in every one the newest cached message equals the chat's last-message time.
+  - **Depth:** busy chats go back about 220 days (hundreds of messages each), probably since this Teams install began caching. Some chats show only a few days, which could be a short chat or only part of the history.
+  - **Searchable:** messages carry `content` and Teams' own search keys.
+  - **Unverified:** whether Teams writes a new message to the cache before the chat is opened. The monitor opens every unread chat, so the snapshot can't tell. Check it during implementation by reading the cache before the monitor opens a chat. New messages reach the agent from the poll, not the cache, so this only matters for history reads during a session.
+- **Chats only (user).** Meeting chats are chats.
+  - **Channels: later (user).** The cache has 18 channels, of which only 3 have posts; the newest was 3.5 days old. Reading and posting would be easy. Detecting new posts is the real work, because the monitor's Unread filter doesn't cover channels.
+  - **Calendar:** not in scope.
+- **Search (user):** search everything we have "in a robust way, probably as robust as our Teams search is good":
+  - the cache, using Teams' search keys;
+  - the PC logs;
+  - Teams' server-side search through the web API, for anything older.
+- **Agent logs follow the PC log retention (user):** 30 days. No separate permanent decision store.
+
+### Writing to Teams
+
+- **Through Teams' web API from inside the page (user).** These are the same HTTP calls Teams makes, with its sign-in. There's no keyboard input, and the user's window isn't touched.
+  - This changes AGENTS.md's "the MVP never sends messages" for agent mode. "Never type into Teams or send keyboard input" still holds.
+  - After a send, the agent can confirm it by reading the cache back.
+- **In this build, full featured (user):**
+  - new one-on-one and group chats (with a topic);
+  - replies and quoting a message;
+  - @mentions;
+  - editing and deleting;
+  - reactions;
+  - marking read or unread;
+  - file attachments, both sending and reading;
+  - chat management: adding and removing members, renaming chats.
+- **Attachments (user):** in this build. The user thinks they shouldn't be hard. Sending is three steps:
+  1. Upload to the user's OneDrive folder for Teams chat files.
+  2. Share it with the chat's members.
+  3. Send the message with the file attached.
+  
+  We'd learn the exact calls from Teams' own requests. The plan is to test by sending one file to the self-chat.
+- **Not included:** deleting or leaving whole chats. Claude left them out; the user didn't ask for them.
+- **Rejected:** putting text into the compose box (it switches the user's window and breaks easily), and "never send".
+
+### Mentions
+
+- **Reading (user, "the Slack way"):** a mention appears inline in `text` as `<@userId|Display Name>`.
+- **Sending:** the agent writes `<@userId>` inline. Teams fills in the person's Teams name.
+  - **The agent can't change the shown name (user).**
+  - The reading form `<@userId|Name>` is accepted only when Name is exactly that person's Teams name, so mentions copied from a read still work. Any other label is refused.
+- **Rejected:**
+  - A separate `mentions: [{text, userId}]` list. It's ambiguous when a name appears twice in a message.
+  - The same list keyed by character index, or matched by order, discussed in a message the user then rewrote. Models count characters unreliably.
+- **Strict checks before every send or edit (agreed).** The send is refused, with the reason, on:
+  - a malformed code, such as `<@` with no `>`;
+  - an unknown user ID;
+  - a label other than the person's exact Teams name;
+  - a plain "@Name" matching someone in the chat or a recipient, unless `plainAt: true` is passed (it probably means a forgotten mention).
+- **`preview_message` (user):** runs the same checks without sending. It returns the errors, or the message exactly as Teams would show it, with the mentions spelled out.
+  - With `message`, it previews an edit.
+  - It needs only the cache: no Teams calls, no clicks.
+- **`send_message` and `edit_message` run the checks again,** so skipping the preview is still safe.
+- **After sending,** the result shows the rendered message and its mentions, so a wrong-person mention can be fixed with `edit_message`.
+- **Round 3:** an approval for a send shows the rendered version, not the raw codes.
+
+### Alerts and the agent's own log
+
+- **`notify(title, summary, alarm, messages?)`:**
+  - **The agent chooses alarm or notification only (user).** `alarm` is a boolean; it replaces the earlier `level`.
+  - The agent writes its own summary line.
+  - `messages` lists the messages the alert is about. The phone shows them under the summary (author, chat, start of the text), and the PC log records them.
+  - The MVP alert wire format gains the agent's fields (summary, alarm choice); the details are for round 4.
+- **`log(text, messages?)` (user):** the agent's own entries in the PC event log, readable on the dashboard and searchable later. It is the agent's journal, not an accounting tool.
+- **`search_log(text?, since?, kind?)`:** searches the agent's past alerts, log entries, timers and sends, within the 30-day retention. It replaces the earlier `recent_decisions` and `search_decisions`.
+- **No coverage rule (user): we trust the agent.**
+  - The agent isn't required to `notify` or `log` every message.
+  - The runner never points out messages the agent didn't act on.
+  - Rejected: the "every message must be covered" rule, and the runner's end-of-session nudge.
+
+### Timers
+
+- **Our own, not the harness's (agreed).** Claude Code's cron tools live only in memory, are gone when the process exits, and fire only while it's idle. Our harness exits between sessions, and Codex has nothing comparable.
+- **Tools:**
+  - **`schedule(at | in, note, chat?, onFailure?)`** returns an ID. `at` is a clock time and `in` is a duration; the agent gives one or the other (user preferred this to a merged `when`). The runner tells the agent the exact time it set.
+  - **`cancel_timer(id)`** and **`list_timers()`**.
+- **Firing:** when a timer is due, the runner starts a session with the note and the chat's current state, so the agent can see whether the user read or replied. In agent mode this replaces delayed alerts: "check again in 10 min", and decide then.
+- **Persistence and stopping (user liked the described behavior):**
+  - Timers are kept in a file and checked by the runner.
+  - **A deliberate stop cancels them,** logged as `timer_cancelled`. Stopping means the user has taken over.
+  - **A crash or automatic restart keeps them.** The heartbeat tells a deliberate stop from a crash. Timers due while it was down fire on start, marked as late.
+- **What the user sees:**
+  - The future dashboard Agent tab lists active timers: when it fires, the note, the chat, and a Cancel button.
+  - Scheduled, fired and cancelled timers go into the run's event log.
+  - **A handover list:** the timers cancelled at the last stop, shown as "cancelled when you stopped". They are the agent's unfinished to-dos the user has taken over.
+  - The phone's Events list does not show timers.
+- **Failure when a timer fires (user):** treated like any agent failure and logged on the PC. The timer also carries its own fallback, set by the agent when it schedules it. The user's words: on failure, "whether to alert, notify, and/or execute the fallback policies on a given message":
+  - **`onFailure: { alert: "alarm" | "notify" | "none", policies: [messageIds] }`**
+  - `alert` sends the timer's note to the phone.
+  - `policies` runs the listed messages through the fallback policies. Each message's policy delay counts from when it arrived, so an overdue one alerts at once.
+  - **Default when left out (user):** `alert: "notify"`, no policies.
+
+### What wakes the agent
+
+- **New messages from the poll, and the agent's own timers (user).**
+- **Not the user's own activity (user),** such as reading or replying. The system usually runs while the user is away.
+- **No scheduled digest for now.**
+
+### Tools outside Teams
+
+- **The SDK's Read, Write and Edit,** limited to the agent home folder. They're needed for `MEMORY.md`.
+- **Bash, WebSearch and WebFetch are off, or gated somehow, for now (user).** The user wants to give the agent more abilities later.
+  - Reason given: WebFetch could carry data out past the approvals (a crafted message gets the agent to fetch a URL containing data).
+
+### The tool list (user: "lgtm")
+
+**Reading:** the cache first, then Teams' web API for older messages.
+
+| Tool | What it does |
+|---|---|
+| `lookup(query)` | People and chats by name. Returns their IDs, your one-on-one chat with each person, and the group chats you share. Replaces the earlier `who` and `list_chats`. |
+| `read_chat(chat, before?, after?, limit?)` | Messages from one chat, in the format above. |
+| `search_messages(text, chat?, from?, since?, until?)` | Searches every chat: the cache, then Teams' server search. |
+| `read_attachment(message, file)` | Gets an attached file's contents. |
+
+**Phone and PC log**
+
+| Tool | What it does |
+|---|---|
+| `notify(title, summary, alarm, messages?)` | Sends an alert to the phone. |
+| `log(text, messages?)` | Adds the agent's own entry to the PC event log. |
+| `search_log(text?, since?, kind?)` | Searches its past alerts, log entries, timers and sends (30 days). |
+
+**Teams writes:** Teams' web API from inside the page; approvals are round 3.
+
+| Tool | What it does |
+|---|---|
+| `preview_message(to, text, replyTo?, attachments?, message?)` | Runs the checks and shows the rendered result; sends nothing. |
+| `send_message(to, text, replyTo?, attachments?, plainAt?)` | `to` is a chat or a list of people. With people, it reuses an existing chat with exactly those people, or starts a new one (optionally with a topic). |
+| `edit_message(message, text, plainAt?)` | Edits a message, with the same checks. |
+| `delete_message(message)` | Deletes a message. |
+| `react(message, emoji)` | Adds a reaction; an empty `emoji` removes it. |
+| `mark_read(chat, read)` | Marks a chat read or unread. |
+| `add_chat_member(chat, person)` | Adds a member. |
+| `remove_chat_member(chat, person)` | Removes a member. |
+| `rename_chat(chat, topic)` | Renames a chat. |
+
+**Timers**
+
+| Tool | What it does |
+|---|---|
+| `schedule(at \| in, note, chat?, onFailure?)` | Sets a timer and returns its ID. |
+| `cancel_timer(id)` | Cancels a timer. |
+| `list_timers()` | Lists open timers. |
+
+**Memory:** the SDK's Read, Write and Edit, limited to the agent home folder.
+
+## Open points found while writing this up
+
+These follow from the decisions above but haven't been settled with the user:
+
+1. **Which messages fall back when a session fails?** With no coverage rule, there's no per-message "decided" state. Options:
+   - every message in the failed session goes to the policies;
+   - only those the agent never referenced in a `notify` or `log`.
+   
+   Alerts already sent can't be taken back, so "work past a limit is thrown out" applies to decisions not yet delivered. This connects to dry run and approvals (round 3).
+2. **Retry count** for a message whose agent attempt errors quickly, such as on a usage-limit error. "Up to a point" isn't a number yet.
+3. **How timers and the policy delay interact in agent mode**, beyond `onFailure.policies`. For example, does a message the agent saw also get its policy-delay alert if the agent is later down?
+
+## Next rounds
+
+- **Round 3: permissions.**
+  - What runs freely and what needs approval, in normal and dry-run modes.
+  - How approvals reach the user: dashboard, phone notification buttons, or both.
+  - Approval timeouts, and the sandbox.
+  - How the extra tools (Bash, web) could be gated.
+  - An approval for a send shows the rendered message.
+  - `ask_user(question, options)`, the agent asking the user something, from the November 28 ideation. It isn't in the round 2 tool list and hasn't been decided.
+- **Round 4: UX.**
+  - The dashboard Agent tab: transcript, timers, the handover list, the profile and memory editor, history.
+  - How agent alerts look on the phone (summary, listed messages, alarm or notification).
+  - The mode switch: policy, agent, dry run.
+  - Usage limits.
+
+## To verify in the spike
+
+- How the Claude Agent SDK runs and signs in on this PC, where `claude` isn't on PATH.
+- Where streamed mid-session messages land: between tool calls, or after the turn.
+- SDK events and hooks for the stuck-detection states, and how to interrupt (steer).
+- Teams' web API calls for:
+  - send, edit, delete, react;
+  - new chats and members;
+  - mark read;
+  - server search;
+  - attachments (OneDrive upload and sharing).
+- Whether Teams writes new messages to the cache before the chat is opened.
