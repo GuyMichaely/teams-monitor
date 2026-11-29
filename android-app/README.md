@@ -103,7 +103,7 @@ Switches and the volume apply immediately (releasing the volume slider plays a s
 - Connection: server address (`https://` is added; only HTTPS) and access token (with Show token).
 - Alerts: Alarm active, Alarm while screen on, Show notification, Volume, Alarm duration (1 to 300 seconds). The alarm uses the phone's alarm sound.
 - Failures: Notify on failure, Alarm on failure, and how long the WebSocket may be down (with FCM not ready) before it counts (1 to 120 minutes, default 5).
-- Battery optimization: shows whether the app is unrestricted (exempt from battery optimization). The button asks Android for the exemption; once granted, it opens this app's App info, because Android lets apps request the exemption but only its settings can turn it off (App info > Battery).
+- Battery optimization: the button shows whether the app is unrestricted (exempt from battery optimization): it asks Android for the exemption; once granted, it opens this app's App info, because Android lets apps request the exemption but only its settings can turn it off (App info > Battery).
 
 The main screen's **Test alarm** button uses the current alarm settings and becomes **Stop alarm** while the sound is playing.
 

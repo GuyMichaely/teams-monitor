@@ -139,12 +139,6 @@
             android:layout_marginTop="24dp"
             android:text="@string/section_battery" />
 
-        <TextView
-            android:id="@+id/battery_status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" />
-
         <Button
             android:id="@+id/battery_button"
             android:layout_width="match_parent"

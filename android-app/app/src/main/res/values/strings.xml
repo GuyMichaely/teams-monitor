@@ -60,8 +60,6 @@
     <string name="failure_grace_label">WebSocket down before it counts (minutes)</string>
     <string name="failure_grace_invalid">The WebSocket grace period must be 1 to 120 minutes. Not saved.</string>
     <string name="section_battery">Battery optimization</string>
-    <string name="battery_unrestricted">Unrestricted: alerts can arrive while the phone sleeps.</string>
-    <string name="battery_optimized">Optimized: Android may delay alerts while the phone sleeps.</string>
     <string name="battery_allow">Allow unrestricted battery use</string>
     <string name="battery_open_list">Turn off in App info (Battery)</string>
 

@@ -89,9 +89,6 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val unrestricted = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
-        findViewById<TextView>(R.id.battery_status).setText(
-            if (unrestricted) R.string.battery_unrestricted else R.string.battery_optimized
-        )
         findViewById<Button>(R.id.battery_button).setText(
             if (unrestricted) R.string.battery_open_list else R.string.battery_allow
         )
