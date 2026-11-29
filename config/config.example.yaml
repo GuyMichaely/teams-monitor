@@ -7,6 +7,8 @@ gui:
 alerts:
   # Preferred phone transport (fcm or websocket); the other one is tried if it fails.
   transport: fcm
+  # Minutes the monitor may be down (crashed or not polling, not stopped) before the phone is told.
+  monitorDownMinutes: 5
   fcm:
     serviceAccountFile: config/fcm-service-account.json
   # Your Teams display names: used to skip your own messages and match @mentions.

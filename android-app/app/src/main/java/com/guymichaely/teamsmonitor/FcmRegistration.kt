@@ -53,6 +53,7 @@ object FcmRegistration {
                     "fcm_registration_failed",
                     "reason=$reason error=${task.exception?.message ?: "unknown"}"
                 )
+                FailureAlert.report(app, FailureAlert.FCM_REGISTRATION, app.getString(R.string.failure_fcm_registration))
                 enqueueRetry(app)
             } else {
                 // onRegistered(fid) is delivered asynchronously by Firebase.
@@ -69,7 +70,6 @@ object FcmRegistration {
         if (prefs.serverUrl.isBlank()) {
             prefs.fcmSyncPending = true
             AppLog.event(app, "fcm_sync_deferred", "reason=server_not_configured")
-            mirrorToWorkerAsync(app, prefs, fid)
             enqueueRetry(app)
             return
         }
@@ -79,7 +79,6 @@ object FcmRegistration {
             override fun onFailure(call: Call, e: IOException) {
                 prefs.fcmSyncPending = true
                 AppLog.event(app, "fcm_sync_failed", "path=direct error=${e.javaClass.simpleName}:${e.message ?: ""}")
-                mirrorToWorkerAsync(app, prefs, fid)
                 enqueueRetry(app)
             }
 
@@ -88,14 +87,10 @@ object FcmRegistration {
                     if (it.isSuccessful) {
                         prefs.fcmSyncPending = false
                         AppLog.event(app, "fcm_sync_ok", "path=direct http=${it.code} fidLength=${fid.length}")
-                        // Worker is a shadow control plane, so keep it current even
-                        // when the direct phone->PC path is healthy.
-                        mirrorToWorkerAsync(app, prefs, fid)
                         WorkManager.getInstance(app).cancelUniqueWork(WORK_NAME)
                     } else {
                         prefs.fcmSyncPending = true
                         AppLog.event(app, "fcm_sync_failed", "path=direct http=${it.code}")
-                        mirrorToWorkerAsync(app, prefs, fid)
                         enqueueRetry(app)
                     }
                 }
@@ -110,7 +105,6 @@ object FcmRegistration {
         val fid = prefs.fcmFid
         if (fid.isBlank()) return false
         if (prefs.serverUrl.isBlank()) {
-            mirrorToWorkerBlocking(app, prefs, fid)
             return false
         }
 
@@ -119,19 +113,16 @@ object FcmRegistration {
                 if (response.isSuccessful) {
                     prefs.fcmSyncPending = false
                     AppLog.event(app, "fcm_sync_ok", "path=worker-direct http=${response.code} fidLength=${fid.length}")
-                    mirrorToWorkerBlocking(app, prefs, fid)
                     true
                 } else {
                     prefs.fcmSyncPending = true
                     AppLog.event(app, "fcm_sync_failed", "path=worker-direct http=${response.code}")
-                    mirrorToWorkerBlocking(app, prefs, fid)
                     false
                 }
             }
         } catch (e: Exception) {
             prefs.fcmSyncPending = true
             AppLog.event(app, "fcm_sync_failed", "path=worker-direct error=${e.javaClass.simpleName}:${e.message ?: ""}")
-            mirrorToWorkerBlocking(app, prefs, fid)
             false
         }
     }
@@ -154,60 +145,6 @@ object FcmRegistration {
                     Instant.ofEpochMilli(prefs.fcmRegistrationUpdatedAtMs).toString()
                 else Instant.now().toString()
             )
-
-    private fun mirrorToWorkerAsync(context: Context, prefs: Prefs, fid: String) {
-        if (!prefs.controlWorkerEnabled || prefs.controlWorkerUrl.isBlank()) return
-        val request = workerRequest(prefs, fid)
-        client.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                AppLog.event(context, "fcm_worker_mirror_failed", "error=${e.javaClass.simpleName}:${e.message ?: ""}")
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    AppLog.event(
-                        context,
-                        if (it.isSuccessful) "fcm_worker_mirror_ok" else "fcm_worker_mirror_failed",
-                        "http=${it.code}"
-                    )
-                }
-            }
-        })
-    }
-
-    private fun mirrorToWorkerBlocking(context: Context, prefs: Prefs, fid: String) {
-        if (!prefs.controlWorkerEnabled || prefs.controlWorkerUrl.isBlank()) return
-        runCatching {
-            client.newCall(workerRequest(prefs, fid)).execute().use { response ->
-                AppLog.event(
-                    context,
-                    if (response.isSuccessful) "fcm_worker_mirror_ok" else "fcm_worker_mirror_failed",
-                    "http=${response.code}"
-                )
-            }
-        }.onFailure {
-            AppLog.event(context, "fcm_worker_mirror_failed", "error=${it.javaClass.simpleName}:${it.message ?: ""}")
-        }
-    }
-
-    private fun workerRequest(prefs: Prefs, fid: String): Request {
-        val body = JSONObject()
-            .put("at", Instant.now().toString())
-            .put("fid", fid)
-            .put(
-                "registrationUpdatedAt",
-                if (prefs.fcmRegistrationUpdatedAtMs > 0)
-                    Instant.ofEpochMilli(prefs.fcmRegistrationUpdatedAtMs).toString()
-                else Instant.now().toString()
-            )
-            .toString()
-            .toRequestBody(jsonType)
-        return Request.Builder()
-            .url(prefs.controlWorkerUrl.trimEnd('/') + "/api/phone/sync")
-            .post(body)
-            .apply { if (prefs.token.isNotBlank()) header("Authorization", "Bearer ${prefs.token}") }
-            .build()
-    }
 
     fun enqueueRetry(context: Context) {
         val constraints = Constraints.Builder()

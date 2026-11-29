@@ -26,6 +26,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var urlField: EditText
     private lateinit var tokenField: EditText
     private lateinit var durationField: EditText
+    private lateinit var graceField: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +40,8 @@ class SettingsActivity : AppCompatActivity() {
         urlField.setText(prefs.serverUrl.removePrefix("https://"))
         tokenField.setText(prefs.token)
         durationField.setText(prefs.alarmDurationSec.toString())
+        graceField = findViewById(R.id.failure_grace)
+        graceField.setText(prefs.failureGraceMinutes.toString())
         urlField.doAfterTextChanged {
             urlField.error = if (ServerUrl.normalize(it?.toString().orEmpty()) == null) getString(R.string.server_url_invalid) else null
         }
@@ -52,6 +55,8 @@ class SettingsActivity : AppCompatActivity() {
         bindSwitch(R.id.alarm_enabled, "alarmEnabled", prefs.alarmEnabled) { prefs.alarmEnabled = it }
         bindSwitch(R.id.alarm_screen_on, "alarmWhenScreenOn", prefs.alarmWhenScreenOn) { prefs.alarmWhenScreenOn = it }
         bindSwitch(R.id.notif_enabled, "notifEnabled", prefs.notifEnabled) { prefs.notifEnabled = it }
+        bindSwitch(R.id.failure_notify, "failureNotify", prefs.failureNotify) { prefs.failureNotify = it }
+        bindSwitch(R.id.failure_alarm, "failureAlarm", prefs.failureAlarm) { prefs.failureAlarm = it }
 
         val volume = findViewById<SeekBar>(R.id.alarm_volume)
         val volumeValue = findViewById<TextView>(R.id.volume_value)
@@ -66,7 +71,7 @@ class SettingsActivity : AppCompatActivity() {
                 prefs.alarmVolume = volume.progress
                 AppLog.event(this@SettingsActivity, "setting_changed", "alarmVolume=${prefs.alarmVolume}")
                 // A short preview at the new volume.
-                runCatching { AlertNotifier.playAlarm(this@SettingsActivity, prefs.alarmVolume / 100f, PREVIEW_MS) }
+                runCatching { AlertNotifier.playAlarm(this@SettingsActivity, prefs.alarmVolume / 100f, PREVIEW_MS, owner = EventFeed.OWNER_PREVIEW) }
             }
         })
 
@@ -120,6 +125,16 @@ class SettingsActivity : AppCompatActivity() {
             }
         } else {
             Toast.makeText(this, R.string.alarm_duration_invalid, Toast.LENGTH_LONG).show()
+        }
+
+        val grace = graceField.text.toString().toIntOrNull()
+        if (grace != null && grace in 1..120) {
+            if (grace != prefs.failureGraceMinutes) {
+                prefs.failureGraceMinutes = grace
+                AppLog.event(this, "setting_changed", "failureGraceMinutes=$grace")
+            }
+        } else {
+            Toast.makeText(this, R.string.failure_grace_invalid, Toast.LENGTH_LONG).show()
         }
 
         val url = ServerUrl.normalize(urlField.text.toString())

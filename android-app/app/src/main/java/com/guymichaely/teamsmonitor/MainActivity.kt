@@ -5,8 +5,6 @@ import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,7 +16,6 @@ import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.format.DateUtils
-import android.text.format.Formatter
 import android.text.style.ForegroundColorSpan
 import android.view.Menu
 import android.view.MenuItem
@@ -30,20 +27,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import java.text.DateFormat
-import java.time.Instant
 
-/** Main screen: status, quick toggles, dashboard, test alarm, Kill/Start, diagnostics. */
+/** Main screen: status, quick toggles, dashboard, test alarm, Kill/Start, Events. Diagnostics and Settings are in the top bar. */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
-    private var diagnosticsBusy = false
+    private var eventsLoading = false
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         refreshStatus()
         refreshToggles()
     }
 
     private val statusReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) = refreshStatus()
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshStatus()
+            refreshEvents()
+        }
     }
 
     private val notifPermissionLauncher =
@@ -81,7 +80,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 AppLog.event(this, "alarm_test_requested")
                 runCatching {
-                    AlertNotifier.playAlarm(this, prefs.alarmVolume / 100f, prefs.alarmDurationSec * 1000L)
+                    AlertNotifier.playAlarm(this, prefs.alarmVolume / 100f, prefs.alarmDurationSec * 1000L, owner = EventFeed.OWNER_TEST)
                 }.onFailure { Toast.makeText(this, R.string.alarm_failed, Toast.LENGTH_LONG).show() }
             }
             refreshTestButton()
@@ -91,21 +90,6 @@ class MainActivity : AppCompatActivity() {
             RunControl.start(this)
             refreshRunState()
             refreshStatus()
-        }
-
-        findViewById<Button>(R.id.btn_copy_diagnostics).setOnClickListener { exportDiagnostics(share = false) }
-        findViewById<Button>(R.id.btn_share_diagnostics).setOnClickListener { exportDiagnostics(share = true) }
-        findViewById<Button>(R.id.btn_clear_diagnostics).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.clear_diagnostics)
-                .setMessage(R.string.clear_diagnostics_confirm)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.clear_diagnostics) { _, _ ->
-                    AppLog.clear(this)
-                    AppLog.event(this, "diagnostics_cleared")
-                    refreshDiagnosticsSummary()
-                }
-                .show()
         }
 
         requestNotifPermission()
@@ -118,8 +102,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId != R.id.action_settings) return super.onOptionsItemSelected(item)
-        startActivity(Intent(this, SettingsActivity::class.java))
+        val screen = when (item.itemId) {
+            R.id.action_settings -> SettingsActivity::class.java
+            R.id.action_diagnostics -> DiagnosticsActivity::class.java
+            else -> return super.onOptionsItemSelected(item)
+        }
+        startActivity(Intent(this, screen))
         return true
     }
 
@@ -127,7 +115,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         AppLog.event(this, "main_resume", "network=${AppLog.networkSummary(this)}")
         AlertNotifier.stopAlarm("app_resume")
-        AlertNotifier.onPlaybackChanged = { runOnUiThread { refreshTestButton() } }
+        AlertNotifier.onPlaybackChanged = { runOnUiThread { refreshTestButton(); refreshEvents() } }
         ContextCompat.registerReceiver(
             this, statusReceiver, IntentFilter(AlertState.ACTION_STATUS),
             ContextCompat.RECEIVER_NOT_EXPORTED
@@ -139,7 +127,7 @@ class MainActivity : AppCompatActivity() {
         refreshStatus()
         refreshTestButton()
         refreshToggles()
-        refreshDiagnosticsSummary()
+        refreshEvents()
 
         val granted = getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
         findViewById<View>(R.id.dnd_banner).visibility = if (granted) View.GONE else View.VISIBLE
@@ -171,63 +159,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun exportDiagnostics(share: Boolean) {
-        if (diagnosticsBusy) return
-        diagnosticsBusy = true
-        setDiagnosticsButtonsEnabled(false)
+    /** The newest Events entries, read off the main thread; a refresh while one runs is skipped. */
+    private fun refreshEvents() {
+        if (eventsLoading) return
+        eventsLoading = true
         val app = applicationContext
         Thread({
-            val result = runCatching {
-                val report = if (share) AppLog.report(app, since = null, maxChars = null)
-                    else AppLog.report(app, since = Instant.now().minusSeconds(24 * 3600L), maxChars = COPY_MAX_CHARS)
-                report to if (share) DiagnosticsExport.shareIntent(app, report) else null
-            }
+            val entries = runCatching { AppLog.recentEvents(app, EVENTS_SHOWN) }.getOrDefault(emptyList())
             runOnUiThread {
-                diagnosticsBusy = false
+                eventsLoading = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                setDiagnosticsButtonsEnabled(true)
-                result.mapCatching { (report, intent) ->
-                    if (intent != null) {
-                        startActivity(Intent.createChooser(intent, getString(R.string.share_diagnostics)))
-                    } else {
-                        val clipboard = getSystemService(ClipboardManager::class.java) ?: error("Clipboard unavailable")
-                        clipboard.setPrimaryClip(ClipData.newPlainText("TM diagnostics", report))
-                        Toast.makeText(this, R.string.diagnostics_copied, Toast.LENGTH_SHORT).show()
-                    }
-                }.onFailure {
-                    AppLog.event(app, "diagnostics_export_failed", "share=$share error=${it.javaClass.simpleName}:${it.message ?: ""}")
-                    Toast.makeText(this, R.string.diagnostics_export_failed, Toast.LENGTH_LONG).show()
-                }
+                showEvents(entries)
             }
-        }, "diagnostics-export").start()
+        }, "events").start()
     }
 
-    private fun setDiagnosticsButtonsEnabled(enabled: Boolean) {
-        findViewById<Button>(R.id.btn_copy_diagnostics).isEnabled = enabled
-        findViewById<Button>(R.id.btn_share_diagnostics).isEnabled = enabled
-        findViewById<Button>(R.id.btn_clear_diagnostics).isEnabled = enabled
+    private fun showEvents(entries: List<EventFeed.Entry>) {
+        val list = findViewById<android.widget.LinearLayout>(R.id.events_list)
+        list.removeAllViews()
+        findViewById<View>(R.id.events_empty).visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+        val dark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val failureColor = if (dark) 0xFFEF9A9A.toInt() else 0xFFB71C1C.toInt()
+        val pad = (6 * resources.displayMetrics.density).toInt()
+        for (entry in entries) {
+            val time = DateUtils.formatDateTime(
+                this, entry.at.toEpochMilli(),
+                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH
+            )
+            list.addView(TextView(this).apply {
+                text = "$time  ${entry.text}"
+                setPadding(0, pad, 0, pad)
+                if (entry.kind == EventFeed.Kind.FAILURE) {
+                    setTextColor(failureColor)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                }
+            })
+        }
     }
 
-    private fun refreshDiagnosticsSummary() {
-        val app = applicationContext
-        Thread({
-            val summary = runCatching { AppLog.summary(app) }.getOrNull()
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                findViewById<TextView>(R.id.diagnostics_summary).text = if (summary == null) {
-                    getString(R.string.diagnostics_summary_unavailable)
-                } else {
-                    val since = summary.oldest?.let {
-                        DateUtils.formatDateTime(this, it.toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
-                    } ?: "-"
-                    getString(
-                        R.string.diagnostics_summary, summary.events, summary.days,
-                        Formatter.formatShortFileSize(this, summary.bytes), since
-                    )
-                }
-            }
-        }, "diagnostics-summary").start()
-    }
 
     private fun refreshRunState() {
         val killed = RunControl.isKilled(this)
@@ -331,7 +301,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val COPY_MAX_CHARS = 200_000
+        private const val EVENTS_SHOWN = 100
         private val COLOR_TOGGLE_ON = 0xFF2E7D32.toInt()
         private val COLOR_TOGGLE_OFF = 0xFF757575.toInt()
     }

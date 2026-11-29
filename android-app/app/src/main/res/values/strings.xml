@@ -16,6 +16,16 @@
     <string name="state_off">off</string>
     <string name="dnd_warning">Alarms may be silenced by Do Not Disturb</string>
     <string name="dnd_fix">Allow</string>
+    <string name="events_title">Events</string>
+    <string name="events_empty">No alerts, alarms or failures yet.</string>
+
+    <!-- Failures (FailureAlert) -->
+    <string name="failure_title">TM problem</string>
+    <string name="failure_alarm">The alarm could not play for an alert. Check the notification and Diagnostics.</string>
+    <string name="failure_crash">TM crashed. Open it to make sure alerts still work.</string>
+    <string name="failure_fcm_registration">FCM registration failed: alerts over FCM may not arrive.</string>
+    <string name="failure_no_delivery_path">The WebSocket has been down for %1$d min and FCM is not ready: alerts can\'t arrive.</string>
+    <string name="failure_monitor_down">The PC reports the Teams monitor is down.</string>
 
     <!-- Diagnostics -->
     <string name="diagnostics_title">Diagnostics</string>
@@ -43,6 +53,12 @@
     <string name="alarm_volume_label">Volume</string>
     <string name="alarm_duration_label">Alarm duration (seconds)</string>
     <string name="alarm_duration_invalid">Alarm duration must be 1 to 300 seconds. Not saved.</string>
+    <string name="section_failures">Failures</string>
+    <string name="failures_note">When this phone may stop getting alerts: the alarm can\'t play, TM crashed, FCM registration failed, the WebSocket is down while FCM isn\'t ready, or the PC reports the monitor down (its delay is set in the dashboard\'s Setup tab). Every failure counts. The failure alarm uses the volume and duration above.</string>
+    <string name="failure_notify">Notify on failure</string>
+    <string name="failure_alarm_switch">Alarm on failure</string>
+    <string name="failure_grace_label">WebSocket down before it counts (minutes)</string>
+    <string name="failure_grace_invalid">The WebSocket grace period must be 1 to 120 minutes. Not saved.</string>
     <string name="section_battery">Battery optimization</string>
     <string name="battery_unrestricted">Unrestricted: alerts can arrive while the phone sleeps.</string>
     <string name="battery_optimized">Optimized: Android may delay alerts while the phone sleeps.</string>

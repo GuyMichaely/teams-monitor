@@ -15,7 +15,7 @@ Both use the same server address and neither checks which PC stack it is talking
 
 ## What it does
 
-The main screen shows the delivery status line, server, last sync with the PC and the last alert; three toggle buttons (Alarm active, Alarm while screen on, Show notification, the same settings as in Settings); **Open dashboard in Chrome** (Chrome keeps its own dashboard sign-in; the app never puts the token in a URL); **Test alarm**; **Kill**; and Diagnostics. **Settings** is in the top bar.
+The main screen shows the delivery status line, server, last sync with the PC and the last alert; three toggle buttons (Alarm active, Alarm while screen on, Show notification, the same settings as in Settings); **Open dashboard in Chrome** (Chrome keeps its own dashboard sign-in; the app never puts the token in a URL); **Test alarm**; **Kill**; and **Events** (alerts, alarms and failures, newest first). **Settings** and **Diagnostics** are in the top bar.
 
 The server has two alert-delivery capabilities: WebSocket and Firebase Cloud Messaging (FCM). `alerts.transport` selects the **preferred** transport, not an exclusive mode. The alternate path can be used for an individual failed alert or as a temporary fallback after repeated preferred-path failures.
 
@@ -68,31 +68,33 @@ Android background-start restrictions can prevent an immediate foreground-servic
 
 Every server alert has an `alertId`. The app retains recent IDs and suppresses duplicate alarm/notification delivery across FCM and WebSocket. Transport-control metadata is applied before duplicate suppression, so a successful FCM recovery copy can tell Android to stop temporary WebSocket without ringing twice.
 
-## Control synchronization and optional Worker
+## Sync with the PC
 
-The phone periodically reconciles control state with WorkManager, approximately every 15 minutes:
+The sync is a POST to the PC's `/api/control/sync`: it tells the PC this app's FID, so FCM alerts come to this app, and applies the PC's delivery settings (preferred transport, fallback, whether to keep the WebSocket open). It runs when the main screen opens, on Start, when the server address or token changes, when the WebSocket connects, and on the PC's FCM `sync_policy` push after a delivery setting changes. There is no background schedule: the 15-minute WorkManager sync and the Cloudflare Worker mirror and health-incident code were removed (user decision, November 28, 2026). After updating from an older build, press **Kill** and then **Start** once: Kill cancels the old 15-minute job, whose class no longer exists.
 
-1. try the direct PC `/api/control/sync` endpoint;
-2. if unavailable and the optional Worker is configured, use the Worker;
-3. when direct communication succeeds, also mirror current phone state to the Worker so its independent copy stays current.
+## Failures
 
-This is a safety/recovery channel, not the normal alert-delivery path.
+A failure is anything that means this phone may stop getting alerts (user decision, November 28, 2026):
 
-The optional Cloudflare Worker can tell the phone to re-register FCM or start/stop temporary WebSocket, can independently report loss of the PC/orchestrator heartbeat, and can probe the public GUI/tunnel URL from outside the home machine. It is disabled by default in the server configuration.
+- the alarm can't play for an alert (this one only notifies: an alarm can't announce its own failure);
+- TM crashed (a notification right away; the alarm plays the next time the app starts, because the crashing process can't);
+- FCM registration failed (each failed attempt, including retries);
+- no delivery path: the WebSocket has been down for the grace period (Settings, default 5 minutes) while FCM isn't ready, once per outage;
+- the PC reports the monitor down (`kind: event`, `event: monitor_down`, sent by the dashboard process after the delay in the dashboard's Setup tab; `monitor_recovered` follows and is listed without an alarm).
 
-## Health watchdog (dormant)
+Each failure appears in Events and, per Settings, notifies and/or alarms. The failure alarm has its own switch, uses the alert volume and duration, and never replaces a Teams alert's alarm. A PC that is off, asleep or offline sends nothing, so that case is not covered.
 
-The app still contains the heartbeat/tunnel incident code, at its default policy (show a notification). The MVP PC sends nothing that triggers it, and the MVP app has no settings for it.
+## Events and Diagnostics
 
-## Diagnostics
+**Events** on the main screen is the readable view of the log: alerts (author · chat, never message text), notifications not shown and why, alarms played, stopped and not played and why, failures in red, and Kill/Start. The Settings volume preview is left out.
 
-The log is meant for an agent debugging delivery. It lives in app-private `files/logs/`, one file per UTC day (`yyyy-MM-dd.log`, lines `timestamp | event | details`), kept 30 days like the PC's run logs, and 10 MB in total (oldest days go first; a single runaway day keeps its newest half). It records service and WebSocket lifecycle, FID registration and sync, control sync, Kill/Start, every FCM receipt (alert ID, message ID, original/delivered priority, FCM sent time vs receipt, PC send time, network/screen/idle/battery state), dispatch, notification and alarm decisions with reasons, and crashes with their stack trace. Message text is never logged, only lengths and the `alertId`, which matches the PC's event log. Tokens are redacted.
+**Diagnostics** (top bar) is for an agent debugging delivery. The log lives in app-private `files/logs/`, one file per UTC day (`yyyy-MM-dd.log`, lines `timestamp | event | details`), kept 30 days like the PC's run logs, and 10 MB in total (oldest days go first; a single runaway day keeps its newest half). It records service and WebSocket lifecycle, FID registration and sync, control sync, Kill/Start, every FCM receipt (alert ID, message ID, original/delivered priority, FCM sent time vs receipt, PC send time, network/screen/idle/battery state), dispatch, notification and alarm decisions with reasons, failures, and crashes with their stack trace. Message text is never logged, only lengths, the alert title (author · chat) and the `alertId`, which matches the PC's event log. Tokens are redacted.
 
 - **Copy** puts a report on the clipboard: app and device state plus the last 24 hours (at most 200,000 characters, newest kept).
 - **Export** shares the same report with all retained days as a `.txt` file (Android's share sheet; the target gets read access to that file only).
-- **Clear log** deletes every log file after a confirmation.
+- **Clear log** deletes every log file after a confirmation (this empties Events too).
 
-The report header has the package and version, device and Android version, Kill state, killed state, server and transport state, FID and sync times, network, battery optimization, background restriction and standby bucket, notification permission, channels and DND state, the alert settings, and Android's record of recent process exits (low memory, crash, user stop, …), which explains silent gaps. The main screen shows a one-line summary (events, days, size, oldest entry).
+The report header has the package and version, device and Android version, Kill state, server and transport state, FID and sync times, network, battery optimization, background restriction and standby bucket, notification permission, channels and DND state, the alert settings, and Android's record of recent process exits (low memory, crash, user stop, …), which explains silent gaps. The screen shows a one-line summary (events, days, size, oldest entry).
 
 ## Settings
 
@@ -100,6 +102,7 @@ Switches and the volume apply immediately (releasing the volume slider plays a s
 
 - Connection: server address (`https://` is added; only HTTPS) and access token (with Show token).
 - Alerts: Alarm active, Alarm while screen on, Show notification, Volume, Alarm duration (1 to 300 seconds). The alarm uses the phone's alarm sound.
+- Failures: Notify on failure, Alarm on failure, and how long the WebSocket may be down (with FCM not ready) before it counts (1 to 120 minutes, default 5).
 - Battery optimization: shows whether the app is unrestricted (exempt from battery optimization). The button asks Android for the exemption; once granted, it opens this app's App info, because Android lets apps request the exemption but only its settings can turn it off (App info > Battery).
 
 The main screen's **Test alarm** button uses the current alarm settings and becomes **Stop alarm** while the sound is playing.

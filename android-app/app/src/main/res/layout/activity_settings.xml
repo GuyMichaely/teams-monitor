@@ -103,6 +103,40 @@
         <TextView
             style="@style/SectionTitle"
             android:layout_marginTop="24dp"
+            android:text="@string/section_failures" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="13sp"
+            android:text="@string/failures_note" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/failure_notify"
+            style="@style/SettingSwitch"
+            android:text="@string/failure_notify" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/failure_alarm"
+            style="@style/SettingSwitch"
+            android:text="@string/failure_alarm_switch" />
+
+        <TextView
+            style="@style/FieldLabel"
+            android:layout_marginTop="16dp"
+            android:text="@string/failure_grace_label" />
+
+        <EditText
+            android:id="@+id/failure_grace"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:importantForAutofill="no" />
+
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_marginTop="24dp"
             android:text="@string/section_battery" />
 
         <TextView

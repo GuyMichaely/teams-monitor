@@ -35,6 +35,10 @@ class AlertService : Service() {
     @Volatile private var webSocket: WebSocket? = null
     private var retries = 0
     @Volatile private var stopped = false
+    // A WebSocket down past the grace period counts as a failure only when FCM can't
+    // deliver either; reported once per outage (it is cleared on connect).
+    @Volatile private var disconnectedSinceMs: Long? = System.currentTimeMillis()
+    @Volatile private var noPathReported = false
 
     override fun onCreate() {
         super.onCreate()
@@ -68,7 +72,18 @@ class AlertService : Service() {
             HEARTBEAT_MINUTES,
             TimeUnit.MINUTES
         )
+        executor.scheduleAtFixedRate({ checkDeliveryPath() }, 1, 1, TimeUnit.MINUTES)
         connect()
+    }
+
+    private fun checkDeliveryPath() {
+        val since = disconnectedSinceMs ?: return
+        if (noPathReported || System.currentTimeMillis() - since < prefs.failureGraceMinutes * 60_000L) return
+        val fcmUsable = com.google.firebase.FirebaseApp.getApps(this).isNotEmpty() &&
+            prefs.fcmFid.isNotBlank() && !prefs.fcmSyncPending && prefs.fcmRegistrationStatus != "suspect"
+        if (fcmUsable) return
+        noPathReported = true
+        FailureAlert.report(this, FailureAlert.NO_DELIVERY_PATH, getString(R.string.failure_no_delivery_path, prefs.failureGraceMinutes))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -178,6 +193,8 @@ class AlertService : Service() {
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             retries = 0
+            disconnectedSinceMs = null
+            noPathReported = false
             AlertState.onConnection(this@AlertService, AlertState.Connection.CONNECTED)
             AppLog.event(
                 this@AlertService,
@@ -213,6 +230,10 @@ class AlertService : Service() {
                 NotificationTransport.sync(this@AlertService)
                 return
             }
+            if (kind == "event") {
+                FailureAlert.fromPc(this@AlertService, msg.optString("eventId"), msg.optString("event"), msg.optString("message"), "websocket")
+                return
+            }
             if (kind != "alert" && kind != "notification") {
                 AppLog.event(this@AlertService, "ws_message_ignored", "kind=$kind length=${text.length}")
                 return
@@ -244,6 +265,7 @@ class AlertService : Service() {
             // ignore callbacks from sockets we already replaced (cancel on reconnect)
             if (ws !== this@AlertService.webSocket) return
             this@AlertService.webSocket = null
+            if (disconnectedSinceMs == null) disconnectedSinceMs = System.currentTimeMillis()
             AlertState.onConnection(this@AlertService, AlertState.Connection.DISCONNECTED)
             scheduleReconnect()
         }

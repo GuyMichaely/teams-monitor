@@ -34,6 +34,9 @@ object AlertState {
         broadcast(context)
     }
 
+    /** Something the main screen shows changed, such as a new Events entry. */
+    fun changed(context: Context) = broadcast(context)
+
     private fun broadcast(context: Context) {
         context.sendBroadcast(Intent(ACTION_STATUS).setPackage(context.packageName))
     }

@@ -68,42 +68,9 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_WS_RECOVERY_REQUESTED, false)
         set(value) = sp.edit().putBoolean(KEY_WS_RECOVERY_REQUESTED, value).apply()
 
-    var controlWorkerEnabled: Boolean
-        get() = sp.getBoolean(KEY_WORKER_ENABLED, false)
-        set(value) = sp.edit().putBoolean(KEY_WORKER_ENABLED, value).apply()
-
-    var controlWorkerUrl: String
-        get() = sp.getString(KEY_WORKER_URL, "") ?: ""
-        set(value) = sp.edit().putString(KEY_WORKER_URL, value).apply()
-
     var lastControlSyncAtMs: Long
         get() = sp.getLong(KEY_CONTROL_SYNC_AT, 0L)
         set(value) = sp.edit().putLong(KEY_CONTROL_SYNC_AT, value).apply()
-
-    /** notify | alarm_now | alarm_after_delay | ignore */
-    var heartbeatPolicy: String
-        get() = sp.getString(KEY_HEARTBEAT_POLICY, "notify") ?: "notify"
-        set(value) = sp.edit().putString(KEY_HEARTBEAT_POLICY, value).apply()
-
-    var heartbeatDelayMinutes: Int
-        get() = sp.getInt(KEY_HEARTBEAT_DELAY_MINUTES, 15)
-        set(value) = sp.edit().putInt(KEY_HEARTBEAT_DELAY_MINUTES, value.coerceIn(1, 1440)).apply()
-
-    var heartbeatIncidentActive: Boolean
-        get() = sp.getBoolean(KEY_HEARTBEAT_INCIDENT_ACTIVE, false)
-        set(value) = sp.edit().putBoolean(KEY_HEARTBEAT_INCIDENT_ACTIVE, value).apply()
-
-    var heartbeatIncidentAtMs: Long
-        get() = sp.getLong(KEY_HEARTBEAT_INCIDENT_AT, 0L)
-        set(value) = sp.edit().putLong(KEY_HEARTBEAT_INCIDENT_AT, value).apply()
-
-    var tunnelIncidentActive: Boolean
-        get() = sp.getBoolean(KEY_TUNNEL_INCIDENT_ACTIVE, false)
-        set(value) = sp.edit().putBoolean(KEY_TUNNEL_INCIDENT_ACTIVE, value).apply()
-
-    var tunnelIncidentAtMs: Long
-        get() = sp.getLong(KEY_TUNNEL_INCIDENT_AT, 0L)
-        set(value) = sp.edit().putLong(KEY_TUNNEL_INCIDENT_AT, value).apply()
 
     /** Defaults are usable immediately; an invalid saved URL requires correction. */
     val configured: Boolean
@@ -135,6 +102,27 @@ class Prefs(context: Context) {
         get() = sp.getInt(KEY_ALARM_DURATION, 8)
         set(value) = sp.edit().putInt(KEY_ALARM_DURATION, value.coerceIn(1, 300)).apply()
 
+    // Phone failures (FailureAlert): notify and/or alarm, and how long the WebSocket may be
+    // down with FCM unusable before that counts.
+    var failureNotify: Boolean
+        get() = sp.getBoolean(KEY_FAILURE_NOTIFY, true)
+        set(value) = sp.edit().putBoolean(KEY_FAILURE_NOTIFY, value).apply()
+
+    var failureAlarm: Boolean
+        get() = sp.getBoolean(KEY_FAILURE_ALARM, true)
+        set(value) = sp.edit().putBoolean(KEY_FAILURE_ALARM, value).apply()
+
+    var failureGraceMinutes: Int
+        get() = sp.getInt(KEY_FAILURE_GRACE, 5)
+        set(value) = sp.edit().putInt(KEY_FAILURE_GRACE, value.coerceIn(1, 120)).apply()
+
+    /** Set by a crash (written synchronously: the process is dying); the next start alarms. */
+    val crashAlarmPending: Boolean
+        get() = sp.getBoolean(KEY_CRASH_ALARM_PENDING, false)
+
+    fun setCrashAlarmPending(value: Boolean) {
+        sp.edit().putBoolean(KEY_CRASH_ALARM_PENDING, value).commit()
+    }
 
     companion object {
         const val DEFAULT_URL = "https://teams-monitor.guymichaely.com"
@@ -146,20 +134,16 @@ class Prefs(context: Context) {
         private const val KEY_FCM_SYNC_PENDING = "fcm_sync_pending"
         private const val KEY_FCM_UPDATED_AT = "fcm_registration_updated_at_ms"
         private const val KEY_WS_RECOVERY_REQUESTED = "websocket_recovery_requested"
-        private const val KEY_WORKER_ENABLED = "control_worker_enabled"
-        private const val KEY_WORKER_URL = "control_worker_url"
         private const val KEY_CONTROL_SYNC_AT = "last_control_sync_at_ms"
-        private const val KEY_HEARTBEAT_POLICY = "heartbeat_policy"
-        private const val KEY_HEARTBEAT_DELAY_MINUTES = "heartbeat_delay_minutes"
-        private const val KEY_HEARTBEAT_INCIDENT_ACTIVE = "heartbeat_incident_active"
-        private const val KEY_HEARTBEAT_INCIDENT_AT = "heartbeat_incident_at_ms"
-        private const val KEY_TUNNEL_INCIDENT_ACTIVE = "tunnel_incident_active"
-        private const val KEY_TUNNEL_INCIDENT_AT = "tunnel_incident_at_ms"
         private const val KEY_DND_PROMPT = "dnd_prompt_shown"
         private const val KEY_ALARM_ENABLED = "alarm_enabled"
         private const val KEY_NOTIF_ENABLED = "notif_enabled"
         private const val KEY_ALARM_SCREEN_ON = "alarm_when_screen_on"
         private const val KEY_ALARM_VOLUME = "alarm_volume"
         private const val KEY_ALARM_DURATION = "alarm_duration_sec"
+        private const val KEY_FAILURE_NOTIFY = "failure_notify"
+        private const val KEY_FAILURE_ALARM = "failure_alarm"
+        private const val KEY_FAILURE_GRACE = "failure_grace_minutes"
+        private const val KEY_CRASH_ALARM_PENDING = "crash_alarm_pending"
     }
 }

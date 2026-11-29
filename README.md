@@ -105,6 +105,7 @@ android-app/                         Android companion; this branch publishes it
 - Each chat is explicitly marked read after its messages are captured (opening a chat does not reliably do this).
 - My own messages never alert, including in my self-chat. Teams doesn't mark a chat unread for my own messages, so the self-chat can't be used for testing: use **Send test alert** on the dashboard. When someone else's message makes a chat unread, the monitor reads its recent tail, which can include my messages, so they are excluded explicitly.
 - Delivery: one attempt on the preferred transport, then one on the other. No retries, backoff or saved failover state. With FCM preferred, the phone keeps its WebSocket closed, so the WebSocket backup only helps if the phone happens to be connected.
+- Monitor down: if the monitor crashes or stops polling (not a deliberate stop) for `alerts.monitorDownMinutes` (dashboard Setup tab, default 5), the dashboard process sends the phone a `monitor_down` event, and `monitor_recovered` when it runs again. The phone alarms per its failure settings. A PC that is off or offline sends nothing.
 
 ## Teams CDP setup
 

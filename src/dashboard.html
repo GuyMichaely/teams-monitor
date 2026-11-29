@@ -191,6 +191,13 @@
       <ul class="chat-list" id="chatListItems"></ul>
     </details>
   </section>
+  <section class="panel" style="margin-top:12px">
+    <div class="label">Phone failure alert</div>
+    <div class="row" style="margin-top:6px">
+      <label class="hint">Tell the phone when the monitor has been down for <input id="monitorDown" type="number" min="1" max="120" style="width:64px"> min</label>
+    </div>
+    <div class="hint">Only when it crashed or stopped polling, not when you stop it. The phone alarms per its own failure settings.</div>
+  </section>
   </div>
 </main>
 </div>
@@ -269,6 +276,7 @@ function renderOverview(o) {
   renderPoll();
   $("start").disabled = m.running || m.stale; $("stop").disabled = !m.running && !m.stale;
   if (document.activeElement !== $("interval")) $("interval").value = Math.round(o.pollIntervalMs / 1000);
+  if (document.activeElement !== $("monitorDown")) $("monitorDown").value = o.monitorDownMinutes;
   const d = o.delivery, name = t => t === "fcm" ? "FCM" : "WebSocket";
   $("deliveryState").textContent = name(d.primaryTransport) + ", then " + name(d.fallbackTransport);
   $("deliveryDetail").textContent = "FCM " + (d.fcmConfigured ? (d.fcmRegisteredAt ? "ready" : "configured, phone not registered") : "not configured") +
@@ -761,6 +769,10 @@ $("transport").onchange = () => act($("transport"), async () => (await api("/api
 $("interval").onchange = () => act($("interval"), async () => {
   await api("/api/config/poll-interval", "PUT", { pollIntervalMs: Math.round(Number($("interval").value) * 1000) });
   return "Poll interval saved; applies from the next poll.";
+});
+$("monitorDown").onchange = () => act($("monitorDown"), async () => {
+  await api("/api/config/monitor-down", "PUT", { minutes: Math.round(Number($("monitorDown").value)) });
+  return "Saved.";
 });
 // With everything shown, a click shows only that category; after that, clicks add or
 // remove categories, and removing the last one shows everything again.

@@ -60,21 +60,8 @@ class FcmMessagingService : FirebaseMessagingService() {
             return
         }
 
-        if (kind == "health") {
-            val incident = data["incident"].orEmpty()
-            val status = data["status"].orEmpty()
-            AppLog.event(
-                this,
-                "fcm_health_received",
-                "messageId=${message.messageId ?: ""} incident=$incident status=$status"
-            )
-            HealthIncidentManager.handleIncident(
-                this,
-                incident = incident,
-                status = status,
-                at = data["at"],
-                source = "fcm"
-            )
+        if (kind == "event") {
+            FailureAlert.fromPc(this, data["eventId"].orEmpty(), data["event"].orEmpty(), data["message"].orEmpty(), "fcm")
             return
         }
 

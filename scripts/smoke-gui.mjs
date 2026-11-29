@@ -85,13 +85,17 @@ try {
   assert.equal(sync.primaryTransport, 'fcm');
   assert.equal(sync.websocketWanted, false);
   assert.equal(sync.fcm.registrationStatus, 'synced');
-  assert.deepEqual(sync.controlWorker, { enabled: false, url: '' }, 'old app builds switch off the Worker mirror');
+  assert.equal(sync.controlWorker, undefined, 'the Worker mirror is gone from the app too');
   assert.equal(JSON.parse(await readFile(FCM_REGISTRATION_FILE, 'utf8')).value, 'fid-newest-789');
 
   // Settings.
   assert.equal((await json('/api/config/alerts', 'PUT', { transport: 'carrier-pigeon' })).status, 400);
   assert.equal((await json('/api/config/alerts', 'PUT', { transport: 'websocket' })).body.websocketWanted, true);
   assert.equal((await loadConfig()).alerts.transport, 'websocket');
+  assert.equal((await json('/api/config/monitor-down', 'PUT', { minutes: 0 })).status, 400);
+  assert.equal((await json('/api/config/monitor-down', 'PUT', { minutes: 9 })).body.minutes, 9);
+  assert.equal((await loadConfig()).alerts.monitorDownMinutes, 9);
+  assert.equal((await json('/api/overview')).body.monitorDownMinutes, 9);
   assert.equal((await json('/api/config/poll-interval', 'PUT', { pollIntervalMs: 10 })).status, 400);
   assert.equal((await json('/api/config/poll-interval', 'PUT', { pollIntervalMs: 7000 })).status, 200);
   assert.equal((await loadConfig()).pollIntervalMs, 7000);

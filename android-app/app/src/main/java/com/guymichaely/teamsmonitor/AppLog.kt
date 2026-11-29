@@ -22,7 +22,7 @@ import java.time.ZoneOffset
  * Diagnostics log for an agent to read (user decision, November 28, 2026): files/logs,
  * one file per UTC day, kept 30 days and 10 MB in total (LogRetention). Lines are
  * "timestamp | event | details"; message text is never logged, only alert IDs, which
- * match the PC's own log.
+ * match the PC's own log, and alert titles (author · chat) for the Events list.
  */
 object AppLog {
     private const val TAG = "TeamsMonitor"
@@ -71,6 +71,18 @@ object AppLog {
         logFiles(context).forEach { it.delete() }
     }
 
+    /** The newest [limit] Events entries (EventFeed), newest first. */
+    fun recentEvents(context: Context, limit: Int): List<EventFeed.Entry> = synchronized(lock) {
+        val out = mutableListOf<EventFeed.Entry>()
+        for (file in logFiles(context).asReversed()) {
+            for (line in file.readLines().asReversed()) {
+                EventFeed.parse(line)?.let { out.add(it) }
+                if (out.size >= limit) return@synchronized out
+            }
+        }
+        out
+    }
+
     /** Lines at or after [since] (all retained when null), oldest first. */
     private fun linesSince(context: Context, since: Instant?): List<String> = synchronized(lock) {
         val firstDay = since?.atZone(ZoneOffset.UTC)?.toLocalDate()
@@ -105,7 +117,7 @@ object AppLog {
         val header = buildString {
             appendLine("TM diagnostics")
             appendLine("generated=${Instant.now()} phoneTimeZone=${ZoneId.systemDefault().id}")
-            appendLine("Timestamps are UTC. State is as of generation. Alert IDs match the PC's event log; message text is not logged.")
+            appendLine("Timestamps are UTC. State is as of generation. Alert IDs match the PC's event log; message text is not logged (alert titles, author · chat, are).")
             appendLine("package=${app.packageName} appVersion=${packageInfo.versionName} ($versionCode)")
             appendLine("android=${Build.VERSION.RELEASE} sdk=${Build.VERSION.SDK_INT} device=${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("killed=${RunControl.isKilled(app)} (FCM receiver off, no sync or WebSocket until Start)")

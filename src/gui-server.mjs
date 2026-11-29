@@ -15,7 +15,8 @@ import { loadConfig, saveConfig } from "./context.mjs";
 import { listEventSessions, readEvents } from "./state.mjs";
 import { readPoll } from "./poll-status.mjs";
 import { hardStop } from "./orchestrator.mjs";
-import { deliveryPolicy, requestPhoneSync, sendAlert } from "./alerts.mjs";
+import { deliveryPolicy, requestPhoneSync, sendAlert, sendPhoneEvent, sendViaFcm } from "./alerts.mjs";
+import { createMonitorWatch, MAX_MONITOR_DOWN_MINUTES, monitorDownMinutes } from "./monitor-watch.mjs";
 import { readFcmRegistration, saveFcmRegistration } from "./fcm-registration.mjs";
 import { resolveFcmConfig } from "./fcm-config.mjs";
 import { supervisorStatus } from "./supervisor-status.mjs";
@@ -282,8 +283,6 @@ async function phoneControlState(config) {
   return {
     ...deliveryPolicy(config),
     fcm: { registrationStatus: registration ? "synced" : "unknown", registrationPresent: !!registration },
-    // Tells older app builds to turn off the removed Cloudflare Worker mirror.
-    controlWorker: { enabled: false, url: "" },
   };
 }
 
@@ -298,6 +297,7 @@ async function overview() {
     // Polling waits while the monitor loads the chat list.
     chatListLoading: orchestrator.running && chatListRequested(),
     pollIntervalMs: config.pollIntervalMs || 15000,
+    monitorDownMinutes: monitorDownMinutes(config),
     delivery: { ...deliveryPolicy(config), phonesConnected: alertClients.size,
       fcmConfigured: fcm.serviceAccountValid && !!fcm.projectId, fcmRegisteredAt: registration?.updatedAt || null },
   };
@@ -347,6 +347,14 @@ async function route(req, res, url, { token, config }) {
     // A phone without an open socket only hears about the change over FCM.
     void requestPhoneSync(current);
     return sendJson(res, 200, { ok: true, ...policy });
+  }
+  if (method === "PUT" && path === "/api/config/monitor-down") {
+    const { minutes } = await readJsonBody(req);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MONITOR_DOWN_MINUTES) throw httpError(400, `minutes must be 1–${MAX_MONITOR_DOWN_MINUTES}`);
+    const current = await loadConfig();
+    current.alerts = { ...current.alerts, monitorDownMinutes: minutes };
+    await saveConfig(current);
+    return sendJson(res, 200, { ok: true, minutes });
   }
   if (method === "PUT" && path === "/api/config/poll-interval") {
     const { pollIntervalMs } = await readJsonBody(req);
@@ -460,7 +468,32 @@ export function startGui(config, websocketOptions) {
   });
   server.listen(port, host, () => console.error(`GUI listening on http://${host}:${server.address().port}` +
     (token ? "" : ` (OPEN: no ${g.authTokenEnv || "GUI_TOKEN"} set)`)));
+
+  // The phone hears about a dead monitor from here: this process owns the phone sockets.
+  let watchConfig = config;
+  const watch = createMonitorWatch({
+    status: async () => {
+      try { watchConfig = await loadConfig(); } catch { /* keep the last valid config */ }
+      return orchestratorStatus(watchConfig.pollIntervalMs);
+    },
+    graceMs: () => monitorDownMinutes(watchConfig) * 60_000,
+    send: async event => {
+      const result = await sendPhoneEvent(event, watchConfig, {
+        fcm: sendViaFcm,
+        websocket: async payload => {
+          const phones = broadcast(payload);
+          if (!phones) throw new Error("no phone is connected to the WebSocket");
+          return { phones };
+        },
+      });
+      logDiagnostic("phone_event_sent", { event: event.event, delivered: result.delivered, attempts: result.attempts.map(a => ({ transport: a.transport, ok: a.ok, error: a.error })) });
+    },
+  });
+  const watchTimer = setInterval(() => watch().catch(error => logDiagnostic("monitor_watch_failed", { error: error.message })), 30_000);
+  watchTimer.unref?.();
+
   return { server, close: () => {
+    clearInterval(watchTimer);
     for (const socket of ownedSockets) { lifecycle.get(socket)?.drop("server_shutdown"); socket.destroy(); }
     return new Promise(resolve => server.close(resolve));
   } };

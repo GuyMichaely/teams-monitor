@@ -39,6 +39,7 @@ class FcmRegistrationWorker(
                 "fcm_registration_worker_failed",
                 "error=${e.javaClass.simpleName}:${e.message ?: ""}"
             )
+            FailureAlert.report(applicationContext, FailureAlert.FCM_REGISTRATION, applicationContext.getString(R.string.failure_fcm_registration))
             Result.retry()
         }
     }

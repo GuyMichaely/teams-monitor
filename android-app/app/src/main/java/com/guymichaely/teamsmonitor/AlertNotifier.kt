@@ -74,9 +74,8 @@ object AlertNotifier {
         owner: String = OWNER_ALERT,
         alertId: String? = null
     ) {
-        // Teams alerts outrank health-watchdog audio. A health incident may not
-        // replace an already-playing Teams alert (or another health incident),
-        // while a real Teams alert is still allowed to replace watchdog audio.
+        // Teams alerts outrank failure alarms: a failure alarm never replaces a playing
+        // Teams alert, while a Teams alert does replace a failure alarm.
         if (owner != OWNER_ALERT && player != null && playerOwner != owner) {
             AppLog.event(
                 context,
@@ -142,13 +141,6 @@ object AlertNotifier {
     fun isAlarmPlaying(): Boolean = player?.isPlaying == true
 
     @Synchronized
-    fun stopAlarmIfOwner(owner: String, reason: String): Boolean {
-        if (playerOwner != owner || player == null) return false
-        stopAlarm(reason)
-        return true
-    }
-
-    @Synchronized
     private fun stopAlarmIfGeneration(generation: Long, reason: String) {
         if (generation != playbackGeneration || player == null) return
         stopAlarm(reason)
@@ -185,19 +177,26 @@ object AlertNotifier {
         AppLog.event(
             context,
             "alert_dispatch",
-            "alertId=$alertId titleLength=${title.length} bodyLength=${body.length} notifEnabled=${prefs.notifEnabled} alarmEnabled=${prefs.alarmEnabled} screenOn=$screenOn alarmWhenScreenOn=${prefs.alarmWhenScreenOn} alarmWillPlay=$alarmWillPlay"
+            "alertId=$alertId titleLength=${title.length} bodyLength=${body.length} notifEnabled=${prefs.notifEnabled} alarmEnabled=${prefs.alarmEnabled} screenOn=$screenOn alarmWhenScreenOn=${prefs.alarmWhenScreenOn} alarmWillPlay=$alarmWillPlay " +
+                // Last, so the Events list can read it: "author · chat", never message text.
+                "title=${title.replace('\n', ' ')}"
         )
         if (prefs.notifEnabled) show(context, title, body, alertId)
         else AppLog.event(context, "notification_suppressed", "alertId=$alertId reason=app_setting")
 
         if (alarmWillPlay) {
-            playAlarm(
-                context,
-                volume = prefs.alarmVolume / 100f,
-                durationMs = prefs.alarmDurationSec * 1000L,
-                owner = OWNER_ALERT,
-                alertId = alertId
-            )
+            try {
+                playAlarm(
+                    context,
+                    volume = prefs.alarmVolume / 100f,
+                    durationMs = prefs.alarmDurationSec * 1000L,
+                    owner = OWNER_ALERT,
+                    alertId = alertId
+                )
+            } catch (e: Exception) {
+                // An alarm can't announce its own failure: this one only notifies.
+                FailureAlert.report(context, FailureAlert.ALARM_FAILED, context.getString(R.string.failure_alarm), alarm = false)
+            }
         } else {
             val reason = if (!prefs.alarmEnabled) "app_setting" else "screen_on_rule"
             AppLog.event(context, "alarm_suppressed", "alertId=$alertId reason=$reason")

@@ -31,6 +31,23 @@ const flatten = (value, max = 200) => {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
 };
 
+/** Preferred transport, then the other. Never throws for delivery failures. */
+async function deliver(payload, config, transports) {
+  const primary = primaryTransport(config);
+  const attempts = [];
+  for (const transport of [primary, otherTransport(primary)]) {
+    const started = Date.now();
+    try {
+      const detail = await transports[transport](payload, config);
+      attempts.push({ transport, ok: true, ms: Date.now() - started, ...detail });
+      return { delivered: transport, attempts };
+    } catch (error) {
+      attempts.push({ transport, ok: false, ms: Date.now() - started, error: String(error?.message || error).slice(0, 300) });
+    }
+  }
+  return { delivered: null, attempts };
+}
+
 /**
  * Deliver one Teams alert. Never throws for delivery failures; returns
  * { alertId, delivered: "fcm" | "websocket" | null, attempts: [...] }.
@@ -43,18 +60,17 @@ export async function sendAlert({ chat, author, text, time }, config, transports
     // Read by the installed Android app to keep its socket policy in sync.
     primaryTransport: primary, websocketWanted: String(primary === "websocket"),
   };
-  const attempts = [];
-  for (const transport of [primary, otherTransport(primary)]) {
-    const started = Date.now();
-    try {
-      const detail = await transports[transport](payload, config);
-      attempts.push({ transport, ok: true, ms: Date.now() - started, ...detail });
-      return { alertId: payload.alertId, delivered: transport, attempts };
-    } catch (error) {
-      attempts.push({ transport, ok: false, ms: Date.now() - started, error: String(error?.message || error).slice(0, 300) });
-    }
-  }
-  return { alertId: payload.alertId, delivered: null, attempts };
+  return { alertId: payload.alertId, ...(await deliver(payload, config, transports)) };
+}
+
+/**
+ * A PC-side failure for the phone's Events list and failure alarm (kind "event", user
+ * decision, November 28, 2026): event is monitor_down or monitor_recovered. Sent by the
+ * GUI process, so its WebSocket transport is the GUI's own broadcast.
+ */
+export async function sendPhoneEvent({ event, message }, config, transports) {
+  const payload = { kind: "event", eventId: randomUUID(), event: String(event), message: flatten(message, 300), at: new Date().toISOString() };
+  return { eventId: payload.eventId, ...(await deliver(payload, config, transports)) };
 }
 
 // ---- WebSocket, via the GUI process that owns the phone sockets -------------
@@ -109,7 +125,7 @@ export async function requestPhoneSync(config) {
   catch (error) { return { sent: false, error: String(error?.message || error) }; }
 }
 
-async function sendViaFcm(payload, config) {
+export async function sendViaFcm(payload, config) {
   const fcm = await resolveFcmConfig(config?.alerts?.fcm || {});
   if (!fcm.serviceAccountValid || !fcm.projectId) throw new Error(`FCM is not configured (${fcm.serviceAccountFile})`);
   const registration = await readFcmRegistration();

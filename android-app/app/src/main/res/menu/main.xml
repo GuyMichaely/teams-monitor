@@ -5,4 +5,8 @@
         android:id="@+id/action_settings"
         android:title="@string/settings_title"
         app:showAsAction="always" />
+    <item
+        android:id="@+id/action_diagnostics"
+        android:title="@string/diagnostics_title"
+        app:showAsAction="ifRoom" />
 </menu>
