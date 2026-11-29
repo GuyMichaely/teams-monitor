@@ -303,17 +303,19 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
 
 **Memory:** the SDK's Read, Write and Edit, limited to the agent home folder.
 
-## Open points found while writing this up
+## Fallback details (settled November 29, 2026, after round 2)
 
-These follow from the decisions above but haven't been settled with the user:
+These came up while writing this doc and were settled before round 3:
 
-1. **Which messages fall back when a session fails?** With no coverage rule, there's no per-message "decided" state. Options:
-   - every message in the failed session goes to the policies;
-   - only those the agent never referenced in a `notify` or `log`.
-   
-   Alerts already sent can't be taken back, so "work past a limit is thrown out" applies to decisions not yet delivered. This connects to dry run and approvals (round 3).
-2. **Retry count** for a message whose agent attempt errors quickly, such as on a usage-limit error. "Up to a point" isn't a number yet.
-3. **How timers and the policy delay interact in agent mode**, beyond `onFailure.policies`. For example, does a message the agent saw also get its policy-delay alert if the agent is later down?
+1. **When a session fails, every message in it goes to the policies (user).** That includes messages the agent already referenced in a `notify` or `log`.
+   - Alerts already sent can't be taken back, so a policy alert may repeat one the agent sent. The phone's dedupe is by `alertId`, so it doesn't catch this.
+2. **Retries (user: "choose something reasonable"; Claude chose):**
+   - A session that errors is retried up to **2 times, 1 minute apart**.
+   - **Errors that a retry can't fix don't retry:** a hit usage limit, or an expired or missing login. They fall back at once.
+   - Retries never delay a policy alert past its due time (point 3).
+   - After the retries, the messages go to the policies. The next new message tries the agent again as usual.
+3. **Policy delays are kept (user):** a message that falls back alerts when its policy delay is up, counted from when the message was sent. One already overdue alerts at once. The same applies to `onFailure.policies` on timers.
+   - **How this doc reads the trust decision:** a message the agent handled in a session that succeeded never gets a policy alert later, even if the agent goes down afterwards.
 
 ## Next rounds
 
