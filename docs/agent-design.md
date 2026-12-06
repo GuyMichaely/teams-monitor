@@ -525,7 +525,7 @@ The user accepted Claude's proposals except where marked, without reading every 
 
 ## Next
 
-The design rounds are done. The spike comes before building: its SDK part is done (below), and the Teams part is still to do.
+The design rounds are done, and so is the spike (below), apart from the points under "Still to verify".
 
 ## Spike results (December 6, 2026)
 
@@ -559,14 +559,37 @@ Run with `@anthropic-ai/claude-agent-sdk` 0.3.337 from a throwaway scratch folde
   So the usage display and the optional cap in round 4 can be built.
 - **Cost of a session:** a tiny test session cost about $0.23 in API terms (about 25k tokens of system prompt and tools written to cache), and three short test sessions moved the 5-hour window by about 2 points on the Pro plan. A custom `systemPrompt` instead of Claude Code's would cut the fixed part. Worth watching, since the limits are shared.
 
+### Teams write calls (recorded December 6, 2026)
+
+The user did each action once in the self-chat (`48:notes`) while a passive recorder listened to Teams' network requests over the debug port. It recorded methods, URLs and bodies, with no headers and no clicks. All chat calls go to `https://teams.microsoft.com/api/chatsvc/amer/v1/users/ME/conversations/<chat id>/…`; `amer` is the user's region.
+
+| Action | Call |
+|---|---|
+| Send | `POST …/messages` with JSON: `content` as HTML (`<p>…</p>`), `messagetype: "RichText/Html"`, `contenttype: "Text"`, a random numeric `clientmessageid`, `imdisplayname`, and `properties` holding `mentions`, `files`, `cards` and `links` as JSON strings. The response is `{"OriginalArrivalTime": <ms>}`, which is the new message's ID. |
+| Edit | `PUT …/messages/<id>` with the whole message again, the new `content`, and `properties.edittime`. |
+| React / remove | `PUT …/messages/<id>/properties?name=emotions` with `{"emotions":{"key":"surprised","value":<ms>}}`; removing is `DELETE` on the same URL with `{"emotions":{"key":"surprised"}}`. |
+| Reply with quote | A normal send whose `content` starts with `<blockquote itemtype="http://schema.skype.com/Reply" itemid="<id>">` (author's `mri`, the time, a text preview), plus `properties.qtdMsgs` listing the quoted message. |
+| Delete | `DELETE …/messages/<id>?behavior=softDelete` |
+| Attachment | 1. `PUT https://<tenant>-my.sharepoint.com/personal/<user>/_api/v2.0/drive/root:/Microsoft Teams Chat Files/<name>:/content?@name.conflictBehavior=rename` with the raw bytes. 2. A normal send with the file in `properties.files` (item ID, name, type, URLs, `@type: "http://schema.skype.com/File"`). In the self-chat no sharing call was needed; a chat with other people probably needs one, not yet seen. |
+| Mark unread | `PUT …/properties?name=consumptionHorizonBookmark` with `"<message id>;<now>;<client id>"`. |
+| Mark read | The same with `"0;<now>;0"`. Opening a chat also sets `…/properties?name=consumptionhorizon` to `"<last message id>;<now>;<client id>"`. |
+| Server search | `POST https://substrate.office.com/searchservice/api/v2/query`, with an `EntityRequests` entry of `entityType: "Message"`, `contentSources: ["Teams"]` and the query string. The same call also searches files and events. |
+
+- **Not recorded:**
+  - **@mentions:** you can't mention anyone in the self-chat. The read side is known: `properties.mentions` and the mention spans in the HTML.
+  - **Loading older history:** no request showed up.
+  - **Group-chat actions** (new chat, members, rename): skipped, since they'd be visible to other people.
+- **How our calls would authenticate is still open.** The chat calls come from one of Teams' web workers (`precompiled-web-worker`), not the page. There are no access tokens in the page's `localStorage`: on Windows, Teams gets its tokens from the operating system's sign-in broker. Options to work out during implementation:
+  - run our calls inside that worker through the debug port, where Teams' own request code adds the sign-in;
+  - pick up the authorization header from Teams' own requests.
+- **A test tenant for the group-chat actions** (a Microsoft 365 trial organization with test users) was raised by the user and left for later. Personal Teams (`teams.live.com`) runs on a separate consumer service and probably isn't a faithful stand-in.
+
+### Later: a custom system prompt
+
+The user would like the system prompt customizable eventually (not now). Claude Code's own prompt and tools cost about 25k tokens per session.
+
 ## Still to verify
 
-The SDK checks are done (see "Spike results"). Left:
-
-- Teams' web API calls for:
-  - send, edit, delete, react;
-  - new chats and members;
-  - mark read;
-  - server search;
-  - attachments (OneDrive upload and sharing).
+- How our Teams calls authenticate (see above), and the calls not recorded yet: mentions, older history, sharing an attachment with other people, new chats, members, rename.
 - Whether Teams writes new messages to the cache before the chat is opened. It needs a real incoming message, so it's checked during implementation.
+- Whether the plan usage figures still come through with a `setup-token` login.
