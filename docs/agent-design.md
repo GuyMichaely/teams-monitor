@@ -1,6 +1,6 @@
 # Agent mode: design decisions
 
-The record of the agent design rounds held with the user before any implementation. Nothing here is built yet, except the phone and PC failure work in "Done already". Rounds 1 and 2 are decided. Rounds 3 and 4 are still to come. The user's rule: a round isn't left until all of its decisions are made.
+The record of the agent design rounds held with the user before any implementation. Nothing here is built yet, except the phone and PC failure work in "Done already". Rounds 1 to 3 are decided. Round 4 is still to come. The user's rule: a round isn't left until all of its decisions are made.
 
 Each decision is marked with who decided it when that matters:
 - **(user)**: the user decided it.
@@ -55,20 +55,20 @@ Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran No
 ### Context per turn
 
 - **Every turn gets (user):**
-  - the user's **profile**: text the user writes and edits, like `CLAUDE.md`/`AGENTS.md`;
+  - the user's **instructions**: text the user writes and edits, like `CLAUDE.md`/`AGENTS.md` (called the "profile" until round 3, when the user let Claude pick the clearer name);
   - **`MEMORY.md`**;
   - the **new messages**;
   - the **N earlier messages of each chat**, marked as already seen. N is a Setup-tab setting, default 10.
 - **More history** comes from the reading tools (round 2).
-- **The runner puts the profile and memory into each turn itself**, rather than relying on each harness's own memory loading, so it works the same for every harness.
+- **The runner puts the instructions and memory into each turn itself**, rather than relying on each harness's own memory loading, so it works the same for every harness.
 
 ### Memory
 
 - **One file, `MEMORY.md`, holds the memories themselves; it's not an index (user).**
 - **The agent edits it freely** with its own file tools, with no approval (user).
-- **The agent home folder is a local git repository (user).** Every change to memory or the profile becomes a commit.
+- **The agent home folder is a local git repository (user).** Every change to memory or the instructions becomes a commit.
   - Commit once per work session (round 2): its response to a batch, plus the messages that arrived before its final response.
-- **The profile is read-only for the agent (user, round 2).**
+- **The instructions are read-only for the agent (user, round 2).**
 - **Split `MEMORY.md`** into an index plus topic files, as Claude Code does, only if it gets unwieldy.
 - **Rejected:**
   - an injection cap, a maximum amount of memory text per prompt (user);
@@ -82,7 +82,7 @@ Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran No
 - **One prompt per batch:** everything a poll picks up goes into one prompt (user).
 - **Messages that arrive mid-session** are fed into the running session through the SDK's streaming input, the way a user can message Claude while it works (user).
   - **Unverified:** whether they land between tool calls or only after the turn.
-- **A work session lasts while there is work.** The next batch after it ends starts a fresh session from the profile, memory and history (agreed).
+- **A work session lasts while there is work.** The next batch after it ends starts a fresh session from the instructions, memory and history (agreed).
 - **Subagents** are the harness's own choice; we build nothing for them (agreed).
 - **No parallel turns:** the user's model is one agent juggling several things, like a person.
 
@@ -94,8 +94,8 @@ Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran No
   - The user's words: keep trying for future messages "insofar as errors aren't costing my usage limits". Retries for any one message are bounded ("up to a point"); the exact number isn't decided.
 - **Work done past a limit is thrown out, and the fallback policies handle the message (user).**
   - Caveat noted at the time: an action already taken, such as a sent message or a command that ran, can't be undone.
-- **Dry run (user):** the agent's write calls need the user's approval.
-  - Alerts to the phone and memory edits don't need approval.
+- **Dry run (user):** as decided in round 1, the agent's write calls needed the user's approval. **Round 3 redefined it:** dry run never writes, and approval became the separate Ask permission. See "Dry run" under round 3. These round 1 points still hold:
+  - Alerts to the phone and memory edits go through.
   - A failure in dry run is only logged.
   - No policy shadow run alongside it: the user tests this in real time.
 - **Agent failures are logged on the PC like other events (user).** No dashboard banner, and nothing sent to the phone while the policies still deliver.
@@ -259,6 +259,7 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
 - **The SDK's Read, Write and Edit,** limited to the agent home folder. They're needed for `MEMORY.md`.
 - **Bash, WebSearch and WebFetch are off, or gated somehow, for now (user).** The user wants to give the agent more abilities later.
   - Reason given: WebFetch could carry data out past the approvals (a crafted message gets the agent to fetch a URL containing data).
+  - Round 3: they're exposed but set to Deny in every starter permission set.
 
 ### The tool list (user: "lgtm")
 
@@ -317,24 +318,139 @@ These came up while writing this doc and were settled before round 3:
 3. **Policy delays are kept (user):** a message that falls back alerts when its policy delay is up, counted from when the message was sent. One already overdue alerts at once. The same applies to `onFailure.policies` on timers.
    - **How this doc reads the trust decision:** a message the agent handled in a session that succeeded never gets a policy alert later, even if the agent goes down afterwards.
 
+## Round 3: permissions (decided November 29 to December 6, 2026)
+
+### Permission values and sets
+
+- **Three values, with Claude Code's names (agreed):** **Allow**, **Ask** and **Deny**. The user asked for conventional names instead of Claude's first "free / ask / off".
+- **Permission sets (user):** named sets the user creates and edits, each giving one of the values to every individual tool.
+  - Agent mode runs with one set chosen. How the user picks it belongs to round 4's mode switch.
+  - **A tool a set doesn't list is denied (user).**
+  - **No "always allow" button on an approval (agreed).** Standing permissions change only in the sets.
+- **Starter sets (user):** each one contains the one before it.
+  1. **Read only:** every write is denied; the agent reads freely.
+  2. **Confirm with user:** every write asks.
+  3. **Allow all:** every write is allowed.
+  
+  In all three (agreed): `notify` is allowed, and Bash, PowerShell, WebFetch and WebSearch are denied.
+- **Always allowed, outside the sets (user):** tools with no effect outside the system:
+  - memory edits, and the file tools inside the agent home folder;
+  - timers: `schedule`, `cancel_timer`, `list_timers`;
+  - `log`, `search_log`, `preview_message`;
+  - TodoWrite;
+  - `ask_user` (agreed);
+  - the Teams reads: `lookup`, `read_chat`, `search_messages`, `read_attachment` (user: "allow").
+- **Everything else follows the chosen set, including `notify` (user).**
+- **Rejected:**
+  - Claude's first split, which hardcoded the defaults per tool for a normal mode and a dry-run mode.
+  - Making everything, memory and timers included, follow the sets. The user's rule: what has no effect outside the system is always allowed.
+
+### Dry run
+
+- **Dry run never writes (user).** It's **a switch that works with any set,** not a set or a per-tool value (user: they want dry run to combine with Ask).
+  - **The switch sits next to the choice of set** in the mode switch (round 4).
+  - With it on, a call to a Teams write or an extra tool (Bash, web):
+
+| The tool's value | Dry run off | Dry run on |
+|---|---|---|
+| Allow | Runs | Doesn't run; logged as "would have run"; the agent is told it succeeded |
+| Ask | Waits for the user, then runs or is denied | Waits for the user. Approve: doesn't run, and the agent is told it succeeded. Deny: the agent is told the user denied it |
+| Deny | Refused | Refused |
+
+- **The agent isn't told it's in dry run (user).** A simulated call returns the same result a real one would, as far as possible.
+  - **No made-up IDs (user):** the agent would likely notice within a few calls anyway.
+  - **Fields that only exist after a real action are left out.** Claude's rule: only a few results create anything.
+    - `send_message` normally returns the new message's ID, its time and the rendered message. In dry run it returns the rendered message and the chat; the time is the moment of the call; the message ID is left out.
+    - A send that would start a new chat also leaves out the new chat's ID.
+    - Sending an attachment leaves out the uploaded file's ID.
+    - Edits, deletes, reactions, mark read, members and rename return what they normally do, which is no new ID.
+  - **The lie isn't kept up everywhere (user: "that's ok").** If the agent reads the chat back, its message won't be there. Editing or reacting to it fails as it would for any message that doesn't exist.
+- **Alerts to the phone still go out in dry run (user).**
+  - The user first questioned this, since they'd test live and wouldn't rely on the system for urgent messages.
+  - Claude's rationale: round 1's dry run let alerts through, and alerts reach only the user.
+  - The user then chose to allow them.
+  - Rejected: logging alerts only, with or without the policies running alongside.
+- **Memory and timers stay real in dry run (agreed),** since they're always allowed.
+  - So after a dry run, memory may record actions that never happened.
+  - The home folder's git history can undo that. Whether the dashboard gets a button for it is a round 4 question.
+- **Rejected:**
+  - "Simulate" as a fourth per-tool value, and a fourth "Dry run" starter set.
+  - Telling the agent "Dry run: not actually sent, carry on as if it had been" (user: lie about the action instead).
+  - Dry run meaning "every write needs approval". That's now the Confirm with user set.
+
+### Approvals
+
+- **On the dashboard only, for now (user).** Not on the phone.
+- **What an approval shows (user):** the tool and the parameters it was called with. A send also shows the rendered message (round 2).
+- **No reason from the agent (user):** the user saw no need for one. The round 4 transcript shows the agent's reasoning anyway.
+- **Approvals go into the event log in the first version (user).**
+- **The agent waits for the answer (user: simpler at first, may ask for the background version later).**
+  - Researched December 6, 2026 (Claude Code docs, Codex app-server README):
+    - The Agent SDK's `canUseTool` pauses the turn until it answers, with no timeout.
+    - The SDK also offers a `defer` decision in a `PreToolUse` hook: the process exits and the session resumes later, but the agent still does nothing meanwhile.
+    - In Claude Code, only background subagents keep working around a pending prompt. The subagent that asked pauses; the main conversation carries on.
+    - The Codex app-server sends approvals as JSON-RPC requests to the client. Its README doesn't say whether the turn continues meanwhile.
+  - **The wait doesn't count toward stuck detection.** The approval callback is our own code, so the runner knows when it's waiting.
+  - **The cost, accepted:** while an approval waits, new messages from other chats queue behind it.
+  - **The background version, for later:** the call returns "waiting, request R1" at once; the runner carries out the approved action itself; the outcome wakes the agent like a timer does; `withdraw_request`.
+- **Timeout (user):**
+  - **The agent sets each request's timeout** with an optional `approvalTimeout` on our Teams tools.
+  - **Otherwise a Setup-tab default of 15 minutes.** That includes Claude's built-in tools, which can't take an extra parameter.
+  - **An expired request counts as denied (agreed).**
+- **A deliberate stop cancels a pending approval (agreed),** logged.
+- **Rejected for now:** phone notifications with Approve and Deny buttons, and a typed note with a denial.
+
+### `ask_user`
+
+- **Included (user):** `ask_user(question, options?, messages?)`.
+  - It appears on the dashboard like an approval.
+  - The agent waits for the answer, with the same timeout rules.
+  - It's always allowed.
+- **Possible implementation:** in the SDK, Claude's built-in AskUserQuestion also arrives through `canUseTool`, so it could appear the same way.
+- **The limit:** one question and one answer, not a conversation. Talking to the agent is still for later.
+
+### Claude's built-in tools
+
+- **Claude Code has about 40 built-in tools.** The user would like the defaults eventually, configurable. **The first version is restricted (user: "yes"):**
+  - **Exposed:**
+    - Read, Write, Edit, Glob and Grep, limited to the agent home folder, with writes to the instructions refused;
+    - Agent (subagents);
+    - TodoWrite;
+    - Bash, PowerShell, WebFetch and WebSearch, which follow the sets (Deny in every starter set).
+  - **Hidden from the agent:**
+    - Claude's own cron and wakeup tools, which are session-only and duplicate our timers;
+    - AskUserQuestion (`ask_user` replaces it);
+    - plan mode and worktrees;
+    - desktop-app tools such as PushNotification, SendUserFile and Artifact.
+- **Widening it later is a config change:** the tool gets a value in the sets.
+
+### Sandbox and isolation
+
+- **No OS sandbox (user).** The Claude Code docs say commands run unsandboxed on native Windows; only macOS, Linux and WSL2 have one. The harness runs as the user, and our tool rules are the only barrier.
+- **Separate from the user's own Claude setup (agreed):**
+  - `settingSources: []`, so none of the user's Claude settings, CLAUDE.md, plugins or MCP servers load.
+  - **Its own config folder (`CLAUDE_CONFIG_DIR`)** for its settings, session history and login, kept out of the user's `~/.claude`.
+- **Login (user: "whatever's most seamless"):**
+  - The user wanted to use their normal login. But checked December 6, 2026: `~/.claude` holds no login file, because the desktop app keeps its own sign-in. So one sign-in is unavoidable.
+  - **Claude's choice:** sign in once into the agent's config folder, so the login renews itself like a normal CLI login. If that doesn't work in the spike, fall back to `claude setup-token` (a one-year token from the subscription, kept in `.env`).
+  - Same account either way, so usage limits are shared with the user's own Claude use.
+
 ## Next rounds
 
-- **Round 3: permissions.**
-  - What runs freely and what needs approval, in normal and dry-run modes.
-  - How approvals reach the user: dashboard, phone notification buttons, or both.
-  - Approval timeouts, and the sandbox.
-  - How the extra tools (Bash, web) could be gated.
-  - An approval for a send shows the rendered message.
-  - `ask_user(question, options)`, the agent asking the user something, from the November 28 ideation. It isn't in the round 2 tool list and hasn't been decided.
 - **Round 4: UX.**
-  - The dashboard Agent tab: transcript, timers, the handover list, the profile and memory editor, history.
+  - The dashboard Agent tab: transcript, timers, the handover list, the instructions and memory editor, history.
+  - Approvals and `ask_user` questions on the dashboard.
   - How agent alerts look on the phone (summary, listed messages, alarm or notification).
-  - The mode switch: policy, agent, dry run.
+  - The mode switch: policy or agent, the permission set, and the dry run switch. Plus editing the permission sets.
+  - Whether to have a button that undoes a dry run's memory changes.
   - Usage limits.
 
 ## To verify in the spike
 
-- How the Claude Agent SDK runs and signs in on this PC, where `claude` isn't on PATH.
+- How the Claude Agent SDK runs and signs in on this PC, where `claude` isn't on PATH:
+  - a one-time sign-in into its own `CLAUDE_CONFIG_DIR`, or else `setup-token`;
+  - that `settingSources: []` really loads none of the user's setup.
+- Hiding built-in tools (`tools` / `disallowedTools`), and AskUserQuestion arriving through `canUseTool`.
 - Where streamed mid-session messages land: between tool calls, or after the turn.
 - SDK events and hooks for the stuck-detection states, and how to interrupt (steer).
 - Teams' web API calls for:
