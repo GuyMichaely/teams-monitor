@@ -36,7 +36,7 @@ Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran No
 - **Not the OpenAI Agents SDK:** it is an API framework without the Codex harness, so it has no shell and no sandbox.
 - **Dependencies (user):** the zero-npm-dependencies rule is dropped for the agent part.
 - **On this PC:** neither `claude` nor `codex` is on PATH. `gemini` and `opencode` are installed.
-  - **Unverified:** how the SDK gets a Claude Code runtime and login here. Check it in the spike.
+  - **Checked in the spike:** the SDK ships its own Claude Code runtime, and the login is a one-time sign-in into the agent's own folder (see "Spike results").
 - **Configuration (agreed):** the agent's model, prompt and allowed tools are config, so a future triage layer is mostly another config entry.
 - **MCP compared with a .md file or skills:** MCP was kept because it gives permissions per tool, needs no shell, and works in every harness. With the Agent SDK our tools are in-process functions; there's no separate MCP process.
 - **Permission prompts belong to the harness, not to MCP:**
@@ -81,7 +81,7 @@ Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran No
 - **One agent (user).**
 - **One prompt per batch:** everything a poll picks up goes into one prompt (user).
 - **Messages that arrive mid-session** are fed into the running session through the SDK's streaming input, the way a user can message Claude while it works (user).
-  - **Unverified:** whether they land between tool calls or only after the turn.
+  - **Checked in the spike:** they land between tool calls, right after the running tool's result.
 - **A work session lasts while there is work.** The next batch after it ends starts a fresh session from the instructions, memory and history (agreed).
 - **Subagents** are the harness's own choice; we build nothing for them (agreed).
 - **No parallel turns:** the user's model is one agent juggling several things, like a person.
@@ -525,21 +525,48 @@ The user accepted Claude's proposals except where marked, without reading every 
 
 ## Next
 
-The design rounds are done. The spike below comes before building.
+The design rounds are done. The spike comes before building: its SDK part is done (below), and the Teams part is still to do.
 
-## To verify in the spike
+## Spike results (December 6, 2026)
 
-- How the Claude Agent SDK runs and signs in on this PC, where `claude` isn't on PATH:
-  - a one-time sign-in into its own `CLAUDE_CONFIG_DIR`, or else `setup-token`;
-  - that `settingSources: []` really loads none of the user's setup.
-- Hiding built-in tools (`tools` / `disallowedTools`), and AskUserQuestion arriving through `canUseTool`.
-- Where streamed mid-session messages land: between tool calls, or after the turn.
-- SDK events and hooks for the stuck-detection states, and how to interrupt (steer).
+Run with `@anthropic-ai/claude-agent-sdk` 0.3.337 from a throwaway scratch folder; nothing was added to the repository.
+
+### Agent SDK
+
+- **Runtime:** the SDK ships Claude Code itself (2.1.337) as `claude.exe` in the `@anthropic-ai/claude-agent-sdk-win32-x64` package and finds it on its own. Nothing needs to be on PATH. Runs under Bun.
+- **Login:** `claude.exe auth login` with `CLAUDE_CONFIG_DIR=data/agent/claude-config` signed in to the user's claude.ai account (Pro plan) in that folder only (`.credentials.json`, git-ignored under `data/`). The user's `~/.claude` wasn't touched.
+  - **The login ends after about 30 days:** `auth status` gives `loginExpiresAt` 2027-01-05. Per the SDK's types, renewing the access token doesn't move that date. So it needs signing in again monthly, or `claude setup-token` (one year) as the fallback the doc already names. Each result message carries the expiry date, so the dashboard can warn ahead of it.
+- **Isolation needs more than `settingSources: []`.** On the first run the agent got the account's claude.ai connectors (Claude Docs, Google Sheets), five builtin plugins and the bundled skills. What removed them:
+  - `strictMcpConfig: true` and `settings: { disableClaudeAiConnectors: true }`: only our own MCP server remains;
+  - `settings.enabledPlugins` set to `false` for each `cc-plugin-*@builtin`: no plugins;
+  - the bundled skills stay listed (`skills: []` doesn't remove them), but with no Skill tool the agent can't use them, and `getContextUsage` shows they take no context.
+  - `CLAUDE_CONFIG_DIR` is what keeps the user's own settings, memory and sessions out: "user" settings then mean the agent's folder.
+- **Tools:** `tools: [...]` limits the built-in tools to the list. In this build Agent is named `Task`; TodoWrite and WebFetch don't exist under those names (left out of the list without complaint). Our tools are an in-process MCP server (`createSdkMcpServer`), named `mcp__teams__<tool>`.
+- **Permissions must be enforced in a `PreToolUse` hook, not only in `canUseTool`.** Claude Code skips `canUseTool` for calls it allows on its own: Bash `echo hi` ran without asking. The hook runs for every call:
+  - hook `deny` → refused, and the agent sees the reason;
+  - hook `ask` → `canUseTool` is called, even for Read, which is otherwise allowed silently (this is where the dashboard approval waits);
+  - hook `allow` → runs without `canUseTool`.
+  
+  So the runner's permission set lives in the hook, and `canUseTool` only does approvals. AskUserQuestion wasn't tested: it's hidden, and `ask_user` is our own tool.
+- **Messages sent mid-session** (streaming input) land between tool calls: one pushed while a 15-second tool ran was seen right after that tool's result, in the same turn.
+- **`interrupt()`** stops at once. The agent is told the call was interrupted, and a message sent afterwards continues the same session, so steer works. **Our own tool kept running to its end** after the interrupt: tools must watch for cancellation themselves, and a Teams write already under way may still complete.
+- **Stuck-detection signals exist:** `PreToolUse`/`PostToolUse` hooks for tool start and end, `thinking_tokens` and assistant messages while generating, and API retry messages.
+- **Thinking:** `thinking: { type: "adaptive", display: "summarized" }` returns a readable thinking summary in the assistant messages. The default model was `claude-opus-5-5`.
+- **Usage against the plan limits is reported** two ways:
+  - a `rate_limit_event` in the stream, with the 5-hour and 7-day windows (`utilization` as a fraction, reset times);
+  - `usage_EXPERIMENTAL…()` on the query, with the same windows in percent. Marked experimental and liable to change.
+  
+  So the usage display and the optional cap in round 4 can be built.
+- **Cost of a session:** a tiny test session cost about $0.23 in API terms (about 25k tokens of system prompt and tools written to cache), and three short test sessions moved the 5-hour window by about 2 points on the Pro plan. A custom `systemPrompt` instead of Claude Code's would cut the fixed part. Worth watching, since the limits are shared.
+
+## Still to verify
+
+The SDK checks are done (see "Spike results"). Left:
+
 - Teams' web API calls for:
   - send, edit, delete, react;
   - new chats and members;
   - mark read;
   - server search;
   - attachments (OneDrive upload and sharing).
-- Whether Teams writes new messages to the cache before the chat is opened.
-- Whether the SDK reports usage against the 5-hour and weekly limits (for the usage display and the optional cap), and whether thinking appears in its event stream.
+- Whether Teams writes new messages to the cache before the chat is opened. It needs a real incoming message, so it's checked during implementation.
