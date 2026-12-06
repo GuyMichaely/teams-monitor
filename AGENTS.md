@@ -71,7 +71,7 @@ Android invariants that still apply: notification channels are immutable (`alert
 
 ## Secrets
 
-- `.env`: `GUI_TOKEN`.
+- `.env`: `GUI_TOKEN`; `CLAUDE_CODE_OAUTH_TOKEN`, the agent's one-year Claude token from `claude setup-token` (MVP, December 6, 2026; see `docs/agent-design.md`). `data/agent/claude-config` is the agent's own `CLAUDE_CONFIG_DIR`.
 - `config/fcm-service-account.json`: PC Firebase service account.
 - `android-app/app/google-services.json`, `%USERPROFILE%\.android\debug.keystore`, and the Actions secrets `ANDROID_DEBUG_KEYSTORE_BASE64` / `FIREBASE_GOOGLE_SERVICES_JSON_BASE64`.
 - `.env` `TUNNEL_TOKEN`: runs the Cloudflare tunnel. The PC deliberately knows nothing about the public address (user decision, November 28, 2026: nothing on this machine points to the domain). The public addresses are DNS records in the domain's Cloudflare account, which is not the account the user's Chrome is signed in to. `~/.cloudflared` (account-wide `cert.pem`, `config.yml`) was deleted; managing DNS now needs the Cloudflare dashboard or `cloudflared tunnel login`. The GUI writes `data/cloudflared.yml` (local URL only) and passes `--config` so a stray `~/.cloudflared/config.yml` is never read; the token goes through the environment, not the command line. The live install on `main` runs the same tunnel with `TUNNEL_TOKEN` + `TUNNEL_URL` in its own `.env`, no code change.

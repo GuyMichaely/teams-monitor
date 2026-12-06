@@ -535,7 +535,8 @@ Run with `@anthropic-ai/claude-agent-sdk` 0.3.337 from a throwaway scratch folde
 
 - **Runtime:** the SDK ships Claude Code itself (2.1.337) as `claude.exe` in the `@anthropic-ai/claude-agent-sdk-win32-x64` package and finds it on its own. Nothing needs to be on PATH. Runs under Bun.
 - **Login:** `claude.exe auth login` with `CLAUDE_CONFIG_DIR=data/agent/claude-config` signed in to the user's claude.ai account (Pro plan) in that folder only (`.credentials.json`, git-ignored under `data/`). The user's `~/.claude` wasn't touched.
-  - **The login ends after about 30 days:** `auth status` gives `loginExpiresAt` 2027-01-05. Per the SDK's types, renewing the access token doesn't move that date. So it needs signing in again monthly, or `claude setup-token` (one year) as the fallback the doc already names. Each result message carries the expiry date, so the dashboard can warn ahead of it.
+  - **The login ends after about 30 days:** `auth status` gives `loginExpiresAt` 2027-01-05. Per the SDK's types, renewing the access token doesn't move that date.
+  - **Decided (user: no monthly sign-in): the one-year token from `claude setup-token`,** kept in `.env` as `CLAUDE_CODE_OAUTH_TOKEN` and passed to the harness through its environment. Tested in an empty config folder: it works with no stored login (`authMethod: oauth_token`). No expiry date is reported for it, so the dashboard can't warn ahead; it can be revoked at claude.ai's Claude Code settings. The earlier stored login in `data/agent/claude-config` is unused while the token is set.
 - **Isolation needs more than `settingSources: []`.** On the first run the agent got the account's claude.ai connectors (Claude Docs, Google Sheets), five builtin plugins and the bundled skills. What removed them:
   - `strictMcpConfig: true` and `settings: { disableClaudeAiConnectors: true }`: only our own MCP server remains;
   - `settings.enabledPlugins` set to `false` for each `cc-plugin-*@builtin`: no plugins;
@@ -556,7 +557,7 @@ Run with `@anthropic-ai/claude-agent-sdk` 0.3.337 from a throwaway scratch folde
   - a `rate_limit_event` in the stream, with the 5-hour and 7-day windows (`utilization` as a fraction, reset times);
   - `usage_EXPERIMENTAL…()` on the query, with the same windows in percent. Marked experimental and liable to change.
   
-  So the usage display and the optional cap in round 4 can be built.
+  So the usage display and the optional cap in round 4 can be built. **With the `setup-token` login only the stream event works:** the usage call reports the plan limits as unavailable. The runner keeps the latest event's figures.
 - **Cost of a session:** a tiny test session cost about $0.23 in API terms (about 25k tokens of system prompt and tools written to cache), and three short test sessions moved the 5-hour window by about 2 points on the Pro plan. A custom `systemPrompt` instead of Claude Code's would cut the fixed part. Worth watching, since the limits are shared.
 
 ### Teams write calls (recorded December 6, 2026)
@@ -582,7 +583,7 @@ The user did each action once in the self-chat (`48:notes`) while a passive reco
 - **How our calls would authenticate is still open.** The chat calls come from one of Teams' web workers (`precompiled-web-worker`), not the page. There are no access tokens in the page's `localStorage`: on Windows, Teams gets its tokens from the operating system's sign-in broker. Options to work out during implementation:
   - run our calls inside that worker through the debug port, where Teams' own request code adds the sign-in;
   - pick up the authorization header from Teams' own requests.
-- **A test tenant for the group-chat actions** (a Microsoft 365 trial organization with test users) was raised by the user and left for later. Personal Teams (`teams.live.com`) runs on a separate consumer service and probably isn't a faithful stand-in.
+- **A test tenant, later (user: worth testing more thoroughly with one, but not now):** a Microsoft 365 trial organization with test users. It would cover the group-chat actions, and a test user could send real messages, mentions included, to exercise the whole pipeline (if the user's company allows chat with other organizations). The user does the sign-up and card details. Personal Teams (`teams.live.com`) runs on a separate consumer service and probably isn't a faithful stand-in.
 
 ### Later: a custom system prompt
 
@@ -592,4 +593,3 @@ The user would like the system prompt customizable eventually (not now). Claude 
 
 - How our Teams calls authenticate (see above), and the calls not recorded yet: mentions, older history, sharing an attachment with other people, new chats, members, rename.
 - Whether Teams writes new messages to the cache before the chat is opened. It needs a real incoming message, so it's checked during implementation.
-- Whether the plan usage figures still come through with a `setup-token` login.
