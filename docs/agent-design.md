@@ -580,9 +580,20 @@ The user did each action once in the self-chat (`48:notes`) while a passive reco
   - **@mentions:** you can't mention anyone in the self-chat. The read side is known: `properties.mentions` and the mention spans in the HTML.
   - **Loading older history:** no request showed up.
   - **Group-chat actions** (new chat, members, rename): skipped, since they'd be visible to other people.
-- **How our calls would authenticate is still open.** The chat calls come from one of Teams' web workers (`precompiled-web-worker`), not the page. There are no access tokens in the page's `localStorage`: on Windows, Teams gets its tokens from the operating system's sign-in broker. Options to work out during implementation:
-  - run our calls inside that worker through the debug port, where Teams' own request code adds the sign-in;
-  - pick up the authorization header from Teams' own requests.
+- **How Teams' calls authenticate** (checked the same day, with header names and token claims only, never values):
+  - The chat calls come from one of Teams' web workers (`precompiled-web-worker`), not the page.
+  - **The chat service takes `Authorization: Bearer <JWT>`** with audience `https://ic3.teams.office.com`, scope `Teams.AccessAsUser.All`. **No cookies.** The token lasts about 24 hours (1,445 minutes).
+  - Teams' middle tier (`/api/mt/…`, used for people lookups) takes a token for `https://api.spaces.skype.com`, also about 23 hours. SharePoint (uploads) and Substrate (search) requests come from the page, each with a token for its own service.
+  - The other headers are `behavioroverride`, `clientinfo` and a few `x-ms-…` ones, nothing secret.
+- **Teams keeps its tokens encrypted** in the page's `localStorage` (`tmp.auth.v1.<user>.Token.<service>`, holding `encryptedToken` and `iv`).
+- **Dead ends:**
+  - wrapping `fetch` in the worker: Teams keeps its own reference from startup, so the hook sees nothing;
+  - Teams' webpack module cache: not exposed in this build, and loading modules by hand risks side effects;
+  - decrypting the stored tokens: reverse-engineering Teams' encryption, which is fragile and amounts to extracting credentials. Rejected.
+- **Proposed approach (Claude's; for implementation):** the monitor already holds a debug-port connection to Teams. It watches Teams' own requests at the network level (`Network.requestWillBeSent`) and keeps the latest bearer token per service, **in memory only**: never written to disk or logs. Our calls reuse it, with the same headers Teams sends.
+  - With a 24-hour lifetime and Teams calling the chat service whenever a chat is opened (which the monitor does), a fresh token should normally be on hand.
+  - If the token has expired, the call fails as an agent failure. A way to make Teams refresh while idle is still to find.
+  - **Not yet tested:** an actual call of ours with such a token. It's the first thing to check when the write tools are built, with a read-only call.
 - **A test tenant, later (user: worth testing more thoroughly with one, but not now):** a Microsoft 365 trial organization with test users. It would cover the group-chat actions, and a test user could send real messages, mentions included, to exercise the whole pipeline (if the user's company allows chat with other organizations). The user does the sign-up and card details. Personal Teams (`teams.live.com`) runs on a separate consumer service and probably isn't a faithful stand-in.
 
 ### Later: a custom system prompt
@@ -591,5 +602,5 @@ The user would like the system prompt customizable eventually (not now). Claude 
 
 ## Still to verify
 
-- How our Teams calls authenticate (see above), and the calls not recorded yet: mentions, older history, sharing an attachment with other people, new chats, members, rename.
+- That our own call with a token picked up from Teams' requests works (start with a read-only call). Then the calls not recorded yet: mentions, older history, sharing an attachment with other people, new chats, members, rename.
 - Whether Teams writes new messages to the cache before the chat is opened. It needs a real incoming message, so it's checked during implementation.
