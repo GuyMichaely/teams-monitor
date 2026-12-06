@@ -600,6 +600,16 @@ The user did each action once in the self-chat (`48:notes`) while a passive reco
 
 The user would like the system prompt customizable eventually (not now). Claude Code's own prompt and tools cost about 25k tokens per session.
 
+## Implementation status (December 6, 2026)
+
+Built and tested on `mvp` (commits cf81e8b, 103c491): the runner, harness adapter, tools, Teams access (cache reads; writes, history, search and files through Teams' own services with its tokens; a Teams reload refreshes them), the dashboard (mode switch, Agent tab, Setup settings) and tests (`smoke-agent-*`). Every Teams write was checked live in the self-chat. Differences from the rounds, by necessity:
+- TodoWrite and WebFetch don't exist in this Claude Code build; Agent is `Task` and always allowed (subagents' calls follow the same rules).
+- In dry run, Bash/PowerShell are swapped for a no-op; WebSearch is refused.
+- Instructions and memory open each work session; later batches in the same session carry only the new messages.
+- Claude Code's own auto-memory is off.
+
+Left: the phone app's agent alert display (new channel for `alarm: false`, tags, mode line; the PC already sends the fields), AGENTS.md/README updates, and a first live run in agent mode on the user's PC (quit prod's tray, start TM — MVP, switch Mode to Agent with dry run).
+
 ## Still to verify
 
 - That our own call with a token picked up from Teams' requests works (start with a read-only call). Then the calls not recorded yet: mentions, older history, sharing an attachment with other people, new chats, members, rename.
