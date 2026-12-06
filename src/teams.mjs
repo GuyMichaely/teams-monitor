@@ -271,7 +271,13 @@ export function readOpenChatFromDocument(doc, limit = 15) {
       run.els.forEach((el, index) => { el.textContent = index === 0 && name ? '@' + name : ''; });
       run.gaps.forEach((gap) => gap.remove());
     }
-    const text = (clone.innerText || '').trim();
+    // A file card's text is its name and preview; list the names on their own lines instead.
+    const files = [];
+    for (const grid of clone.querySelectorAll('[data-tid="file-attachment-grid"]')) {
+      for (const card of grid.querySelectorAll('[role="group"]')) { const name = (card.getAttribute('aria-label') || '').trim(); if (name) files.push(name); }
+      grid.remove();
+    }
+    const text = [(clone.innerText || '').trim(), ...files.map((name) => `Attachment: ${name}`)].filter(Boolean).join('\n');
     // Teams on the web shows the author and time outside the message element; its
     // message object has both.
     return { id, author: author || (typeof data?.imDisplayName === 'string' && data.imDisplayName.trim()) || null,

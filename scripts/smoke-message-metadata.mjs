@@ -147,4 +147,10 @@ assert.equal(parsed.id, '123');
 assert.equal(parsed.text, 'Actual message', 'reaction UI must not change message body or dedupe');
 assert.deepEqual(parsed.reactions, [{ key: 'like', emoji: '👍', count: 2, self: true }]);
 
+// A file card's name and preview text stay out of the body; the file is listed on its own line.
+const withFile = message({ body: [new FakeElement('p', {}, 'See attached'), new FakeElement('div', { 'data-tid': 'file-attachment-grid' }, '', [
+  new FakeElement('div', { role: 'group', 'aria-label': 'report.txt' }, 'report.txtpreview text'),
+])] });
+assert.equal(readOpenChatFromDocument({ querySelectorAll: () => [withFile] })[0].text, 'See attached\nAttachment: report.txt');
+
 console.log("✔ message metadata smoke passed");

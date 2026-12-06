@@ -635,6 +635,15 @@ Teams on the web never calls Microsoft Graph, so the agent's files no longer use
 
 Checked live: as the monitored user, the agent's code read a file Alice had sent through Teams. It sent a file to the group chat and to the self-chat. Bob downloaded the group chat's file, and Alice's Teams showed it like a file she had sent herself, with its preview.
 
+### A full agent session (December 6, 2026)
+
+Agent mode ran in the test tenant with "Allow all", not dry run. Test instructions said to send the status report file on request, alarm the phone for anything urgent, and only log everything else.
+
+1. **First session.** Bob asked for the report by DM, and Alice posted an urgent outage message in the group. The agent sent the alarm, which failed only because the test setup has no phone. It tried to send the file, but the running monitor still had the code from before the attachment change loaded. It didn't reply without the file; it logged the failure, and its summary said so.
+2. **Second session, after a monitor restart.** Bob asked again. The agent replied in the DM with a short note and the file attached, and Bob downloaded it.
+
+It also showed that the policies' chat reader glued a file card's name onto the message text. Files are now listed on their own lines (`Attachment: <name>`).
+
 ## Still to verify
 
-- A full agent-mode session against the test tenant.
+- Agent mode on the user's work account: a first live run with Dry run on, and the phone's alerts.
