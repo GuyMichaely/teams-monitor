@@ -197,18 +197,16 @@ export function composeMessage(text, { people = new Map(), members = [], plainAt
     }
   }
   if (errors.length) return { ok: false, errors };
-  // Build the HTML: one paragraph per line, mentions as Teams writes them (a span per word).
+  // Build the HTML: one paragraph per line, one span per mention with the full name, as
+  // Teams' own client sends it (seen December 6, 2026; some messages split a name per word).
   const mentions = [];
   let html = '', rendered = '', last = 0;
   const addText = piece => { html += escapeHtml(piece); rendered += piece; };
   for (const token of tokens) {
     addText(source.slice(last, token.index));
-    const words = token.name.split(/\s+/).filter(Boolean);
-    html += words.map(word => {
-      const itemid = String(mentions.length);
-      mentions.push({ '@type': 'http://schema.skype.com/Mention', itemid, mri: token.id, mentionType: 'person', displayName: word });
-      return `<span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="${itemid}">${escapeHtml(word)}</span>`;
-    }).join(' ');
+    const itemid = String(mentions.length);
+    mentions.push({ '@type': 'http://schema.skype.com/Mention', itemid, mri: token.id, mentionType: 'person', displayName: token.name });
+    html += `<span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="${itemid}">${escapeHtml(token.name)}</span>`;
     rendered += '@' + token.name;
     last = token.index + token.length;
   }

@@ -169,7 +169,10 @@ export async function readTeamsCacheInDocument() {
       }
     } finally { db.close(); }
   }
-  const me = [...mine.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  // Before I have sent anything, Teams' database names still say who is signed in
+  // ("Teams:<store>:react-web-client:<tenant>:8:orgid:<my id>:en-us"), if only one account is.
+  const signedIn = [...new Set(names.flatMap(name => name.match(/:(8:orgid:[0-9a-f-]{36}):/i)?.[1] || []))];
+  const me = [...mine.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || (signedIn.length === 1 ? signedIn[0] : null);
   return {
     me,
     chats: chats.sort((a, b) => b.at - a.at).map(({ threadId, name }) => ({ threadId, name })),

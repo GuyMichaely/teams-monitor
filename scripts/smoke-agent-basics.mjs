@@ -73,8 +73,9 @@ const people = new Map(names);
 const okMessage = composeMessage(`Thanks <@${DANA}>!\nSecond line`, { people, members: [ME, DANA] });
 assert.equal(okMessage.ok, true);
 assert.equal(okMessage.rendered, 'Thanks @Dana Cohen!\nSecond line');
-assert.match(okMessage.html, /^<p>Thanks <span itemscope="" itemtype="http:\/\/schema\.skype\.com\/Mention" itemid="0">Dana<\/span> <span[^>]*itemid="1">Cohen<\/span>!<\/p><p>Second line<\/p>$/);
-assert.deepEqual(okMessage.mentions.map(m => [m.itemid, m.mri, m.displayName]), [['0', DANA, 'Dana'], ['1', DANA, 'Cohen']]);
+// One span per mention with the full name, as Teams' own client sends it.
+assert.match(okMessage.html, /^<p>Thanks <span itemscope="" itemtype="http:\/\/schema\.skype\.com\/Mention" itemid="0">Dana Cohen<\/span>!<\/p><p>Second line<\/p>$/);
+assert.deepEqual(okMessage.mentions.map(m => [m.itemid, m.mri, m.displayName]), [['0', DANA, 'Dana Cohen']]);
 assert.equal(composeMessage(`Hi <@${DANA}|Dana Cohen>`, { people }).ok, true, 'the reading form with the exact name is accepted');
 assert.match(composeMessage(`Hi <@${DANA}|Boss>`, { people }).errors[0], /exactly "Dana Cohen"/);
 assert.match(composeMessage('Hi <@8:orgid:nobody>', { people }).errors[0], /Unknown user ID/);

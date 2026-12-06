@@ -53,6 +53,10 @@ class FakeElement {
     return new FakeElement(this.tagName, Object.fromEntries(this.attrs), this.text, this.children.map((child) => child.cloneNode(true)));
   }
 
+  get previousSibling() {
+    return this.parent ? this.parent.children[this.parent.children.indexOf(this) - 1] ?? null : null;
+  }
+
   remove() {
     if (!this.parent) return;
     this.parent.children = this.parent.children.filter((child) => child !== this);
@@ -114,6 +118,20 @@ assert.equal(dataResult.authorId, '8:orgid:dana');
 assert.deepEqual(dataResult.mentions, [{ id: '8:orgid:guy', name: 'Guy Michaely', type: 'person' }, { id: '8:orgid:marguerite', name: 'Marguerite', type: 'person' }]);
 assert.equal(dataResult.text, 'Hi @Guy@Michaely and @Marguerite');
 assert.equal(readOpenChatFromDocument(groupDoc)[0].authorId, null);
+// With the item IDs Teams renders, adjacent words of one person read as one mention;
+// the same person mentioned again later stays a second mention.
+const itemMention = (text, itemid) => new FakeElement("span", { itemtype: "http://schema.skype.com/Mention", itemid }, text);
+const split = message({ body: [new FakeElement("p", {}, "Hi "), itemMention("Snow,", "0"), itemMention("Bob", "1"), itemMention("(QA)", "2"),
+  new FakeElement("p", {}, " and "), itemMention("Bob", "3")] });
+split["__reactFiber$x1"] = { memoizedProps: { message: { fromUserId: "8:orgid:dana", mentions: [
+  { itemId: "0", userId: "8:orgid:bob", displayName: "Snow,", mentionType: "person" },
+  { itemId: "1", userId: "8:orgid:bob", displayName: "Bob", mentionType: "person" },
+  { itemId: "2", userId: "8:orgid:bob", displayName: "(QA)", mentionType: "person" },
+  { itemId: "3", userId: "8:orgid:bob", displayName: "Bob", mentionType: "person" },
+] } }, return: null };
+const splitResult = readOpenChatFromDocument({ querySelectorAll: () => [split] })[0];
+assert.equal(splitResult.text, "Hi @Snow, Bob (QA) and @Bob");
+assert.deepEqual(splitResult.mentions, [{ id: "8:orgid:bob", name: "Snow, Bob (QA)", type: "person" }]);
 
 const reacted = message({ body: [new FakeElement('p', {}, 'Actual message')] });
 reacted.attrs.set('data-mid', '123');

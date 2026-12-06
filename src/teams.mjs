@@ -241,7 +241,9 @@ export async function openChat(session, name, { exact = false, threadId = null }
       let row = matches[0] || (${!exact} && rows.find(r => rowName(r).toLowerCase().startsWith(target)));
       if (!row) return false;
       row.scrollIntoView({ block: 'center' });
-      const clickable = row.querySelector('[role="button"], a, [tabindex]') || row;
+      // Not the row's action toolbar (shown on hover) or its hidden focus helpers: clicking those doesn't open the chat.
+      const clickable = [...row.querySelectorAll('[role="button"], a, [tabindex]')]
+        .find(el => !el.hasAttribute('data-tabster-dummy') && !el.closest('[role="toolbar"]')) || row;
       clickable.click();
       return true;
     })()`
@@ -291,11 +293,33 @@ export function readOpenChatFromDocument(doc, limit = 15) {
     }
     const clone = n.cloneNode(true);
     clone.querySelectorAll('[data-tid="message-author-name"], time, [data-tid="diverse-reaction-summary"]').forEach((el) => el.remove());
+    // Where the page gives each mention its item ID, adjacent mentions of one person are
+    // one name split per word ("Snow," "Bob" "R" "(QA)"); a later mention of them is another.
+    const itemData = new Map((Array.isArray(data?.mentions) ? data.mentions : []).map((m) => [String(m?.itemId), m]));
+    const runs = [];
+    for (const el of clone.querySelectorAll('[itemtype="http://schema.skype.com/Mention"]')) {
+      const item = itemData.get(String(el.getAttribute('itemid')));
+      const user = item?.userId || null;
+      const word = String(item?.displayName ?? el.innerText ?? '').trim().replace(/^@\s*/, '');
+      const gap = el.previousSibling;
+      const spaceOnly = !!gap && gap.nodeType === 3 && !gap.textContent.trim();
+      const last = runs[runs.length - 1];
+      if (user && last?.user === user && (spaceOnly ? gap.previousSibling : gap) === last.els[last.els.length - 1]) {
+        last.els.push(el); last.words.push(word);
+        if (spaceOnly) last.gaps.push(gap);
+        continue;
+      }
+      runs.push({ user, els: [el], words: [word], gaps: [] });
+    }
+    const runName = new Map();
+    for (const run of runs) if (run.user && !runName.has(run.user)) runName.set(run.user, run.words.filter(Boolean).join(' '));
+    if (runName.size) mentions = mentions.map((m) => (m.id && runName.has(m.id) ? { ...m, name: runName.get(m.id) } : m));
     // Preserve mention semantics in plain-text history without touching Teams' DOM.
-    clone.querySelectorAll('[itemtype="http://schema.skype.com/Mention"]').forEach((el) => {
-      const name = (el.innerText || '').trim().replace(/^@\s*/, '');
-      if (name) el.textContent = '@' + name;
-    });
+    for (const run of runs) {
+      const name = run.user ? run.words.filter(Boolean).join(' ') : (run.els[0].innerText || '').trim().replace(/^@\s*/, '');
+      run.els.forEach((el, index) => { el.textContent = index === 0 && name ? '@' + name : ''; });
+      run.gaps.forEach((gap) => gap.remove());
+    }
     const text = (clone.innerText || '').trim();
     // Teams on the web shows the author and time outside the message element; its
     // message object has both.
