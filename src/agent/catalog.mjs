@@ -75,11 +75,13 @@ export const STARTER_SETS = [
 ];
 
 export const setsOf = config => config?.agent?.permissionSets ?? STARTER_SETS;
+export const DEFAULT_SET = 'confirm';
 
-/** The chosen set, or the first one if the choice no longer exists. */
+/** The chosen set (Confirm with user until one is chosen), or the first one if the choice no longer exists. */
 export function currentSet(config) {
   const sets = setsOf(config);
-  return sets.find(set => set.id === config?.agent?.permissionSet) || sets[0] || { id: 'none', name: 'No set', tools: {} };
+  const id = config?.agent?.permissionSet ?? DEFAULT_SET;
+  return sets.find(set => set.id === id) || sets[0] || { id: 'none', name: 'No set', tools: {} };
 }
 
 /** allow | ask | deny for a tool under a set. Always-allowed tools are allowed; unknown tools are denied. */

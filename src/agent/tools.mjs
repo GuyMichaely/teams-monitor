@@ -22,11 +22,17 @@ const messageRef = z.object({ chat: z.string().describe('Chat ID'), id: z.string
 const approvalTimeout = z.number().int().min(1).max(1440).optional()
   .describe('Minutes to wait for the user\'s approval if this needs one (default from the user\'s settings). Unanswered counts as denied.');
 
+/** The tools as an MCP server for the harness. */
+export function createAgentTools(ctx) {
+  return createSdkMcpServer({ name: MCP_SERVER, version: '1.0.0', tools: buildAgentTools(ctx) });
+}
+
 /**
+ * The tool definitions ({ name, handler(input, extra) }, …).
  * ctx: { ops, timers, config(), log(event), deliver(alert) -> delivery, session: { id, waiting(on) },
  *        ask?: askUser (tests pass a fake) }
  */
-export function createAgentTools(ctx) {
+export function buildAgentTools(ctx) {
   const { ops, timers, log } = ctx;
   const ask = ctx.ask || askUser;
   const settings = () => agentSettings(ctx.config());
@@ -214,5 +220,5 @@ export function createAgentTools(ctx) {
       }),
   ];
 
-  return createSdkMcpServer({ name: MCP_SERVER, version: '1.0.0', tools });
+  return tools;
 }

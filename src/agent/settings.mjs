@@ -2,13 +2,13 @@
 // The mode switch (policies or agent, the permission set, dry run) is on the Main
 // tab; the numbers are on the Setup tab.
 
-import { validateSets } from './catalog.mjs';
+import { DEFAULT_SET, validateSets } from './catalog.mjs';
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export const DEFAULTS = {
   mode: 'policies',
-  permissionSet: 'confirm',
+  permissionSet: DEFAULT_SET,
   dryRun: false,
   model: null,           // the account's default model
   effort: null,          // the model's default effort

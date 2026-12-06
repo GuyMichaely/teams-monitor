@@ -63,6 +63,8 @@ export function createRunner(deps) {
   const startSession = deps.startSession || (async (...args) => (await import('./harness-claude.mjs')).startClaudeSession(...args));
   const createTools = deps.createTools || (async ctx => (await import('./tools.mjs')).createAgentTools(ctx));
   const token = deps.token || agentToken;
+  const idleGraceMs = deps.idleGraceMs ?? IDLE_GRACE_MS;
+  const retryDelayMs = deps.retryDelayMs ?? RETRY_DELAY_MS;
 
   let session = null, retry = null, queue = [], pause = null, stopped = false, statusDirty = true, lastStatusAt = 0;
   const usageBook = readJson(USAGE_FILE, { days: {}, limits: null });
@@ -295,7 +297,7 @@ export function createRunner(deps) {
           current.phase = 'idle'; current.phaseSince = now();
           // The turn is over. With nothing more to say, the session ends (a short grace for a message pushed just now).
           clearTimeout(current.idleTimer);
-          current.idleTimer = setTimeout(() => { if (current.phase === 'idle' && !current.handle?.pending()) { current.closing = true; current.handle?.close(); touch(); } }, IDLE_GRACE_MS);
+          current.idleTimer = setTimeout(() => { if (current.phase === 'idle' && !current.handle?.pending()) { current.closing = true; current.handle?.close(); touch(); } }, idleGraceMs);
         }
         break;
       case 'activity':
@@ -338,8 +340,10 @@ export function createRunner(deps) {
       log({ kind: 'agent_session_failed', sessionId: current.id, error, errorKind: kind, attempt: current.attempt, willRetry, messages: current.items.length });
       // Retries never delay a policy alert past its due time: schedule them now.
       for (const item of current.items) scheduleFallback(item, error);
-      if (kind === 'usage_limit') setPause(Math.max((usageBook.limits?.fiveHour?.resetsAt || 0) * 1000, now() + 15 * 60_000), 'Claude usage limit reached');
-      if (willRetry) retry = { at: now() + RETRY_DELAY_MS, items: current.items, timers: current.timers, attempt: current.attempt + 1 };
+      // A limit Claude reported as rejected pauses until its reset (recordLimits); otherwise try again
+      // in 15 minutes: a rejected call costs nothing, so finding out is cheap.
+      if (kind === 'usage_limit') setPause(now() + 15 * 60_000, 'Claude usage limit reached');
+      if (willRetry) retry = { at: now() + retryDelayMs, items: current.items, timers: current.timers, attempt: current.attempt + 1 };
       else for (const timer of current.timers) await timerFailed(timer, error);
     }
     touch();
