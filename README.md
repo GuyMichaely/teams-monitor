@@ -8,12 +8,15 @@ Personal Microsoft Teams monitor (MVP). It reads the new Teams desktop client (W
 
 Everything it sees and does is logged and shown on a small web dashboard, where the policies are edited too.
 
+In **agent mode** (the dashboard's Mode switch), a Claude agent decides instead of the policies: it reads new messages with their context, alerts the phone, keeps a log and a memory, sets timers, and can act in Teams within the permissions I give it. The policies stay as its fallback. See [Agent mode](#agent-mode) and `docs/agent-design.md`.
+
 The previous agentic system (LLM policy, scheduling, presence, Cloudflare Worker, health watchdogs) is preserved at the git tag `archive/agentic-2026-11-10`; stable `main` at that time is tagged `archive/main-2026-11-10`.
 
 ## Requirements
 
 - Windows with the new Teams desktop client (`ms-teams.exe`).
-- Bun 1.4+. No npm dependencies.
+- Bun 1.4+. The monitor and dashboard use no npm packages; agent mode uses the Claude Agent SDK and zod (`bun install` once).
+- For agent mode: `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, a one-year token from `claude setup-token` (the SDK's own `claude.exe` can run it: `node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe setup-token`). It uses my Claude subscription, so its usage limits are shared with my own Claude use.
 - The existing Cloudflare Tunnel (`teams-gui`) for the phone's WebSocket and remote dashboard, run by its token: `TUNNEL_TOKEN` in `.env` (`cloudflared tunnel token <tunnel>` prints it). The PC holds nothing else of Cloudflare's: the public address is a DNS record in Cloudflare that points at the tunnel.
 - `.env` with `GUI_TOKEN` (dashboard/API/WebSocket auth).
 - For FCM: `config/fcm-service-account.json` (Firebase service account).
@@ -67,6 +70,19 @@ A message alerts when **any** enabled policy matches it: once, after the **short
 
 Saving binds each `chat("Name")` to Teams' chat ID (`chats`), so a renamed chat keeps matching and the editor shows its new name; a name several chats share, or one not in the list, matches by name. It binds each `mentions("Name")` to a Teams user ID (`people`) the same way; a name the people list doesn't have, or shares between several people, matches only the exact mention label, and the editor warns about it. Completion uses `data/chats.json`: the full Teams chat list in Teams' order (most recent first); chats only Teams' local cache knows (hidden and meeting chats, newest first; channels are left out); people with their user IDs (DM contacts first, then everyone in Teams' cached chats and messages); and my own user ID. The monitor loads it on its first run and when **Reload chat list** is clicked on the dashboard's **Setup** tab, and moves chats it sees unread while polling to the top. Polling waits while the list loads; a reload can be cancelled, keeping the old list. **Try a message** updates as you type and shows which policies a sample message (chat, text, and mentions such as `me, Dana Cohen`) would match, including an unsaved edit.
 
+## Agent mode
+
+Switch **Mode** to **Agent** on the Main tab (with a **permission set**, and **Dry run** to try it safely). The agent starts with the next poll; switching back to Policies stops it, and messages it hadn't finished go to the policies.
+
+- **What it gets**: each work session starts with my instructions (`INSTRUCTIONS.md`) and its memory (`MEMORY.md`), then the new messages with the earlier messages of each chat (10 by default). Messages that arrive while it works are passed in; when it's done, the session ends. My own messages and the self-chat never wake it.
+- **What it can do** (its tools): find people and chats, read and search chats (Teams' cache, then Teams itself for older history and server search), read attachments; send, edit and delete my messages, react, mark chats read or unread, add and remove members, rename chats; alert the phone (alarm or notification); write to the PC log and search it; set timers; ask me a question on the dashboard; read and write files in its home folder (`data/agent/home`, a git repository).
+- **Permissions**: each permission set gives every Teams write, `notify`, Bash, PowerShell and WebSearch a value: **Allow**, **Ask** (wait for my approval on the dashboard; unanswered within 15 minutes counts as denied) or **Deny**. Reads, memory, timers, the log and questions are always allowed. Starter sets: Read only, Confirm with user (the default), Allow all. **Dry run** checks and shows Teams writes but never carries them out (the agent isn't told); alerts and memory stay real.
+- **Fallback**: if a session fails (an error, a timeout, a usage limit, a sign-in problem), its messages go to the policies, alerting at their usual delay counted from the message. A failure is retried twice, a minute apart. Stuck tools are nudged after 5 minutes, interrupted after 10 and stopped after 15 (Setup tab).
+- **Teams access**: reads come from Teams' local cache (no clicks). Writes, older history, server search and files go to Teams' own web services with the sign-in tokens Teams' own requests carry (kept in `data/teams-tokens.json`). When a token is missing or expired the monitor reloads the Teams page, which signs it in again.
+- **The Agent tab**: requests waiting for me (approvals and questions; a banner on every dashboard tab says when there are any, and nothing goes to the phone), the live transcript of each session, timers and the list of timers cancelled when I stopped the monitor, the instructions and memory editors with their git history (restore any version; dry-run commits are marked), and the permission sets.
+- **Stopping the monitor** is me taking over: waiting approvals are cancelled and timers move to the handover list.
+- **Usage**: the Agent tab shows the 5-hour and weekly usage; Setup can stop using the agent above a share of the 5-hour window.
+
 ## Running
 
 Normal startup is the tray app: the **TM — MVP** desktop shortcut for this folder (or `bun run desktop`). It starts the supervised GUI, the monitor and the tunnel. Build/rebuild it with `bun run desktop:install` (quit the tray first). From a terminal, `bun run system:start | system:stop | system:restart | system:status | system:quit` control the installed tray.
@@ -96,6 +112,11 @@ src/
   state.mjs          Seen-message state (data/state.json) and event log (data/events/, one file per monitor run, kept 30 days).
   teams.mjs, monitor.mjs, teams-read-state.mjs   Teams CDP access.
   fcm-registration.mjs  Phone's Firebase Installation ID (data/fcm-registration.json).
+  teams-auth.mjs, teams-api.mjs  Teams' sign-in tokens (from its own requests) and its web services, for the agent.
+  agent/             Agent mode: runner.mjs (sessions, fallback, timers, stuck detection), harness-claude.mjs (the SDK),
+                     tools.mjs (the agent's tools), teams-ops.mjs and teams-cache.mjs (Teams reads and writes), format.mjs
+                     (message format and send checks), catalog.mjs (permission sets), home.mjs (instructions, memory, git),
+                     timers.mjs, requests.mjs (approvals and questions), transcript.mjs, prompt.mjs, gui-routes.mjs.
   gui-supervisor.mjs, supervisor-status.mjs, process-diagnostics.mjs  GUI supervision.
 scripts/windows/TeamsMonitorTray.cs  Native tray app.
 android-app/                         Android companion; this branch publishes it as the separate "TM MVP" app.
@@ -127,5 +148,6 @@ Smoke tests import `scripts/smoke-env.mjs` first, which gives them a private tem
 ## Safety notes
 
 - `config/config.yaml`, `.env`, Firebase credentials and `data/` are gitignored.
-- The monitor never sends Teams messages; its only Teams actions are opening chats and "Mark as read".
+- In policies mode the monitor never sends Teams messages; its only Teams actions are opening chats and "Mark as read". In agent mode the agent can send and change messages through Teams' web services, within its permission set; nothing ever types into Teams.
+- Agent mode keeps Teams' sign-in tokens in `data/teams-tokens.json` and the agent's Claude token in `.env` (both gitignored). The agent runs with none of my own Claude settings, plugins or connectors, and without my other secrets in its environment.
 - Teams DOM selectors can break when Microsoft updates the client.

@@ -608,7 +608,9 @@ Built and tested on `mvp` (commits cf81e8b, 103c491): the runner, harness adapte
 - Instructions and memory open each work session; later batches in the same session carry only the new messages.
 - Claude Code's own auto-memory is off.
 
-Left: the phone app's agent alert display (new channel for `alarm: false`, tags, mode line; the PC already sends the fields), AGENTS.md/README updates, and a first live run in agent mode on the user's PC (quit prod's tray, start TM — MVP, switch Mode to Agent with dry run).
+The phone app shows the agent's alerts (commit 23c5f8b): "Agent: <title>", the summary and listed messages, tags in the title, `alarm: false` on a new "Agent notifications" channel with the phone's default sound, and the PC's mode on the main screen. AGENTS.md and the README describe agent mode.
+
+Left: a first live run in agent mode on the user's PC (quit prod's tray, start TM — MVP, switch Mode to Agent with Dry run on, write the instructions on the Agent tab), and installing the new TM MVP app.
 
 ## Still to verify
 
