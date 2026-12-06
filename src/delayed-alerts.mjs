@@ -43,6 +43,16 @@ export function scheduleAlert(entry, delaySeconds, send) {
 
 export const pendingAlertCount = () => pending.size;
 
+/** Drop one waiting alert (an agent retry handled its message in time). Returns whether it was waiting. */
+export function cancelScheduledAlert(id) {
+  const entry = pending.get(id);
+  if (!entry) return false;
+  clearTimeout(entry.timer);
+  pending.delete(id);
+  persist();
+  return true;
+}
+
 function logCancelled(entries, reason) {
   for (const e of entries) {
     if (!e || typeof e.chat !== 'string') continue;

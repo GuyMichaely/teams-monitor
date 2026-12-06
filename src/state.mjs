@@ -96,6 +96,18 @@ export function logEvent(event) {
   catch { /* disk problems surface as missing dashboard rows, not lost alerts */ }
 }
 
+/**
+ * For the GUI process: append to the newest event file (the monitor's current or last
+ * run) rather than starting a file of its own.
+ */
+export function logEventToLatest(event) {
+  try {
+    const id = listEventSessions()[0]?.id;
+    if (!id) return logEvent(event);
+    appendYamlLog(sessionPath(id), { at: new Date().toISOString(), ...event });
+  } catch { /* as logEvent: never throws */ }
+}
+
 /** Newest-first recent events of one event file; the newest file by default. */
 export function readEvents(limit = 200, session = null) {
   const id = session ?? listEventSessions()[0]?.id;

@@ -52,12 +52,34 @@ async function deliver(payload, config, transports) {
  * Deliver one Teams alert. Never throws for delivery failures; returns
  * { alertId, delivered: "fcm" | "websocket" | null, attempts: [...] }.
  */
-export async function sendAlert({ chat, author, text, time }, config, transports = { fcm: sendViaFcm, websocket: sendViaGuiHub }) {
+export async function sendAlert({ chat, author, text, time, tags = [] }, config, transports = { fcm: sendViaFcm, websocket: sendViaGuiHub }) {
   const primary = primaryTransport(config);
   const payload = {
     kind: "alert", alertId: randomUUID(),
     chat: String(chat ?? ""), author: String(author ?? ""), text: flatten(text), time: time || "",
     // Read by the installed Android app to keep its socket policy in sync.
+    primaryTransport: primary, websocketWanted: String(primary === "websocket"),
+    // "agent failed": a policy alert sent because the agent couldn't handle the message.
+    ...(tags.length ? { tags: tags.join(",") } : {}),
+  };
+  return { alertId: payload.alertId, ...(await deliver(payload, config, transports)) };
+}
+
+/**
+ * The agent's notify (rounds 2 and 4): its title and summary, alarm or notification,
+ * and the messages it is about. chat/author/text keep the current phone app working:
+ * it shows "Agent · <title>" over the summary. Fields are strings, as FCM data must be.
+ * messages: [{ author, chat, text }]; tags: e.g. ["dry run"].
+ */
+export async function sendAgentAlert({ title, summary, alarm = true, messages = [], tags = [] }, config, transports = { fcm: sendViaFcm, websocket: sendViaGuiHub }) {
+  const primary = primaryTransport(config);
+  const listed = messages.slice(0, 5).map(m => ({ author: flatten(m.author, 60), chat: flatten(m.chat, 60), text: flatten(m.text, 140) }));
+  const body = flatten(summary, 300) + (listed.length ? "\n" + listed.map(m => `${m.author} in ${m.chat}: ${m.text}`).join("\n") : "");
+  const payload = {
+    kind: "alert", alertId: randomUUID(), source: "agent",
+    chat: flatten(title, 120), author: "Agent", text: body.slice(0, 1500), time: new Date().toISOString(),
+    title: flatten(title, 120), summary: flatten(summary, 300), alarm: String(!!alarm), messages: JSON.stringify(listed),
+    ...(tags.length ? { tags: tags.join(",") } : {}),
     primaryTransport: primary, websocketWanted: String(primary === "websocket"),
   };
   return { alertId: payload.alertId, ...(await deliver(payload, config, transports)) };

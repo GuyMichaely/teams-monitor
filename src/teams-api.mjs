@@ -1,0 +1,140 @@
+// Calls to Teams' own web services with Teams' sign-in (teams-auth.mjs): the same
+// HTTP requests the Teams client makes, so nothing clicks or types in the user's
+// window (round 2). Request shapes were recorded from Teams on December 6, 2026, or
+// read from its client code where they couldn't be recorded safely (new chats,
+// members, renaming).
+//
+//   chat service  https://teams.microsoft.com/api/chatsvc/<region>/v1/...
+//   search        https://substrate.office.com/searchservice/api/v2/query
+//   files         Microsoft Graph with Teams' own token (OneDrive "Microsoft Teams Chat Files")
+
+import { randomUUID } from 'node:crypto';
+
+export class TeamsApiError extends Error {
+  constructor(message, { status = null, body = null } = {}) { super(message); this.status = status; this.body = body; }
+}
+
+const enc = encodeURIComponent;
+const TEAMS_HOST = /^https:\/\/([a-z0-9-]+\.)*teams\.microsoft\.com\//i;
+
+export function createTeamsApi({ auth, lock = work => work(), timeoutMs = 30_000 }) {
+  // A missing or expired token reloads Teams under the Teams lock, so no poll is mid-way.
+  async function tokenFor(service) {
+    const record = auth.get(service);
+    if (record) return record;
+    const fresh = await lock(() => auth.refresh(service));
+    if (!fresh) throw new TeamsApiError(`Teams' sign-in for ${service} isn't available right now (Teams didn't sign in again after a reload).`);
+    return fresh;
+  }
+
+  async function request(service, method, pathOrUrl, { body, headers = {}, raw = false, base } = {}) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const record = await tokenFor(service);
+      const url = /^https:/.test(pathOrUrl) ? pathOrUrl : (base || record.base) + pathOrUrl;
+      const isBytes = body instanceof Uint8Array || body instanceof ArrayBuffer;
+      const response = await fetch(url, {
+        method,
+        headers: { ...record.headers, authorization: 'Bearer ' + record.token,
+          ...(body !== undefined && !isBytes ? { 'content-type': 'application/json' } : {}), ...headers },
+        body: body === undefined ? undefined : isBytes || typeof body === 'string' ? body : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.status === 401 && attempt === 0) { auth.invalidate(service); continue; }
+      if (raw) return response;
+      const text = await response.text();
+      let value = null;
+      try { value = text ? JSON.parse(text) : null; } catch { value = text; }
+      if (!response.ok) {
+        const detail = typeof value === 'object' && value ? (value.message || value.errorCode || value.error?.message || value.error?.code || JSON.stringify(value).slice(0, 200)) : String(value || '').slice(0, 200);
+        throw new TeamsApiError(`Teams refused the request (HTTP ${response.status}${detail ? `: ${detail}` : ''})`, { status: response.status, body: value });
+      }
+      return { value, headers: response.headers, status: response.status };
+    }
+  }
+  const chat = (method, path, options) => request('chatsvc', method, path, options);
+  const conv = id => `/v1/users/ME/conversations/${enc(id)}`;
+
+  return {
+    request,
+
+    /** One page of a chat's messages, newest first, and the link to older ones. */
+    async messagesPage(chatId, { pageSize = 50, link = null } = {}) {
+      if (link && !TEAMS_HOST.test(link)) throw new TeamsApiError('unexpected paging link');
+      const { value } = link ? await request('chatsvc', 'GET', link)
+        : await chat('GET', `${conv(chatId)}/messages?view=msnp24Equivalent&pageSize=${pageSize}&startTime=1`);
+      return { messages: value?.messages || [], older: value?._metadata?.backwardLink || null };
+    },
+
+    /** Post a message: { content (HTML), properties, from, displayName }. Returns the new message's ID. */
+    async sendMessage(chatId, { content, properties = {}, from, displayName }) {
+      const now = new Date().toISOString();
+      const message = {
+        id: '-1', type: 'Message', conversationid: chatId, conversationLink: `blah/${chatId}`, from, fromUserId: from,
+        composetime: now, originalarrivaltime: now, content, messagetype: 'RichText/Html', contenttype: 'Text',
+        imdisplayname: displayName || '', clientmessageid: String(BigInt.asUintN(63, BigInt('0x' + randomUUID().replace(/-/g, '').slice(0, 16)))),
+        callId: '', state: 0, version: '0', amsreferences: [],
+        properties: { importance: '', subject: '', title: '', cards: '[]', links: '[]', mentions: '[]', onbehalfof: null, files: '[]', policyViolation: null, formatVariant: 'TEAMS', ...properties },
+        crossPostChannels: [],
+      };
+      const { value } = await chat('POST', `${conv(chatId)}/messages`, { body: message });
+      const id = value?.OriginalArrivalTime ? String(value.OriginalArrivalTime) : null;
+      return { id, clientMessageId: message.clientmessageid };
+    },
+
+    /** Replace a message's text (Teams sends the whole message again). */
+    async editMessage(chatId, messageId, { content, properties = {}, from, displayName, clientMessageId, composeTime }) {
+      const now = new Date();
+      const message = {
+        id: String(messageId), type: 'Message', conversationid: chatId, conversationLink: `conversation/${chatId};messageid=${messageId}`,
+        from: `worker/${from}`, fromUserId: from, composetime: composeTime || now.toISOString(), originalarrivaltime: composeTime || now.toISOString(),
+        content, messagetype: 'RichText/Html', contenttype: 'Text', imdisplayname: displayName || '', clientmessageid: clientMessageId || '',
+        state: 0, version: now.toISOString(), amsreferences: [],
+        properties: { importance: '', subject: '', title: '', cards: '[]', links: '[]', mentions: '[]', onbehalfof: null, files: '[]', policyViolation: null, formatVariant: 'TEAMS', ...properties, edittime: now.getTime() },
+        crossPostChannels: [],
+      };
+      await chat('PUT', `${conv(chatId)}/messages/${enc(messageId)}`, { body: message });
+    },
+
+    deleteMessage: (chatId, messageId) => chat('DELETE', `${conv(chatId)}/messages/${enc(messageId)}?behavior=softDelete`),
+
+    /** Add a reaction (Teams' key, e.g. "like"), or remove it. */
+    async react(chatId, messageId, key, remove = false) {
+      const path = `${conv(chatId)}/messages/${enc(messageId)}/properties?name=emotions`;
+      if (remove) await chat('DELETE', path, { body: JSON.stringify({ emotions: { key } }), headers: { 'content-type': 'text/plain;charset=UTF-8' } });
+      else await chat('PUT', path, { body: { emotions: { key, value: Date.now() } } });
+    },
+
+    /** A per-user chat property: consumptionhorizon (read up to) and consumptionHorizonBookmark (unread marker). */
+    setConversationProperty: (chatId, name, value) => chat('PUT', `${conv(chatId)}/properties?name=${enc(name)}`, { body: { [name]: value } }),
+
+    /** Create a chat: members [{ id, role }], properties { threadType: 'chat', topic?, fixedRoster?, uniquerosterthread? }. */
+    async createThread(members, properties) {
+      const { value, headers } = await chat('POST', '/v1/threads', { body: { members, properties }, headers: { Prefer: 'return=representation' } });
+      const location = headers.get('location') || '';
+      const id = value?.threadResource?.id || value?.id || value?.threadId || decodeURIComponent(location.split('/threads/')[1] || '') || null;
+      if (!id) throw new TeamsApiError('Teams created the chat but didn\'t say its ID');
+      return id;
+    },
+    addMembers: (chatId, members) => chat('PUT', `/v1/threads/${enc(chatId)}/members`, { body: { members } }),
+    removeMember: (chatId, userId) => chat('DELETE', `/v1/threads/${enc(chatId)}/members/${enc(userId)}`),
+    setThreadProperty: (chatId, name, value) => chat('PUT', `/v1/threads/${enc(chatId)}/properties?name=${enc(name)}`, { body: { [name]: value } }),
+
+    /** Teams' server-side message search (Microsoft Search). */
+    async searchMessages(queryString, { size = 25 } = {}) {
+      const body = {
+        EntityRequests: [{ entityType: 'Message', contentSources: ['Teams'], propertySet: 'Optimized', query: { queryString, displayQueryString: queryString },
+          size: Math.min(size, 50), from: 0, topResultsCount: 0,
+          fields: ['Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String', 'Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String',
+            'Extension_SkypeSpaces_ConversationPost_Extension_SkypeGroupId_String', 'Extension_SkypeSpaces_ConversationPost_Extension_ParentMessageId_String',
+            'Extension_SkypeSpaces_ConversationPost_Extension_FileData_String'] }],
+        cvid: randomUUID(), logicalId: randomUUID(), scenario: { Name: 'powerbar', Dimensions: [{ DimensionName: 'QueryType', DimensionValue: 'Messages' }] },
+        QueryAlterationOptions: { EnableSuggestion: false, EnableAlteration: false },
+      };
+      const { value } = await request('substrate', 'POST', '/searchservice/api/v2/query', { body });
+      return (value?.EntitySets || []).flatMap(set => set.ResultSets || []).flatMap(set => set.Results || []);
+    },
+
+    // ---- files, through Microsoft Graph with Teams' token ----------------------
+    graph: (method, path, options) => request('graph', method, path, { base: 'https://graph.microsoft.com', ...options }),
+  };
+}

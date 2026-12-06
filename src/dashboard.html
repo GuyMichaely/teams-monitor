@@ -106,6 +106,47 @@
   }
   .chat-list { list-style: none; margin: 8px 0 0; padding: 0; columns: 2 260px; }
   .chat-list li { padding: 2px 0; break-inside: avoid; }
+  /* Agent */
+  .badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: #1a1a1a; font-size: 11px; font-weight: 700; text-align: center; margin-left: 4px; }
+  .banner { display: block; margin: -4px 0 14px; padding: 9px 12px; border: 1px solid #6b5a22; background: #2b2412; color: var(--warn); border-radius: 8px; text-decoration: none; }
+  .banner:hover { background: #352c14; }
+  .banner[hidden], .badge[hidden] { display: none; }
+  .agent-only[hidden] { display: none; }
+  .requests { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+  .request { border: 1px solid #6b5a22; background: #211d12; border-radius: 8px; padding: 10px 12px; }
+  .request .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .request .params { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+  .request .params li { padding: 1px 0; } .request .params b { color: var(--muted); font-weight: 400; }
+  .rendered { white-space: pre-wrap; word-break: break-word; background: #12151a; border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; margin-top: 6px; }
+  .request textarea { width: 100%; min-height: 54px; margin-top: 6px; font: inherit; color: var(--text); background: #262c35; border: 1px solid #3a424e; border-radius: 6px; padding: 6px 8px; }
+  .transcript { list-style: none; margin: 8px 0 0; padding: 0; }
+  .transcript > li { border-top: 1px solid var(--line); padding: 7px 2px; }
+  .transcript > li:first-child { border-top: 0; }
+  .transcript .who { font-size: 12px; color: var(--muted); margin-right: 6px; }
+  .transcript pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; font: 12.5px/1.45 Consolas, "Cascadia Mono", ui-monospace, monospace; color: #c9ced6; }
+  .transcript .say { white-space: pre-wrap; word-break: break-word; }
+  .transcript .think { color: #9aa4b3; font-style: italic; white-space: pre-wrap; }
+  .transcript .bad { color: var(--bad); } .transcript .note { color: var(--muted); }
+  .transcript details summary { color: var(--text); }
+  .transcript .tool-name { color: #82aaff; font-family: Consolas, ui-monospace, monospace; }
+  .file-text { display: block; width: 100%; min-height: 260px; resize: vertical; margin-top: 8px; padding: 8px 10px; background: #12151a; color: var(--text); border: 1px solid #3a424e; border-radius: 6px; }
+  .diff { white-space: pre-wrap; font: 12px/1.45 Consolas, ui-monospace, monospace; margin: 6px 0; padding: 6px 8px; background: #12151a; border-radius: 6px; overflow-x: auto; }
+  .diff .add { color: var(--good); } .diff .del { color: var(--bad); } .diff .hunk { color: var(--accent); }
+  .sets-wrap { overflow-x: auto; margin-top: 8px; }
+  table.sets { border-collapse: collapse; min-width: 100%; }
+  table.sets th, table.sets td { border-bottom: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: middle; }
+  table.sets th.group { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding-top: 10px; }
+  table.sets td.tool { white-space: nowrap; } table.sets td.tool .hint { display: block; white-space: normal; max-width: 340px; }
+  table.sets thead input { width: 140px; } table.sets thead .set-actions { display: flex; gap: 4px; margin-top: 4px; }
+  table.sets select.allow { color: var(--good); } table.sets select.ask { color: var(--warn); } table.sets select.deny { color: var(--bad); }
+  th.current { color: var(--accent); }
+  .always { columns: 2 280px; margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+  .settings { display: grid; gap: 8px; margin-top: 8px; }
+  .settings label { color: var(--muted); font-size: 13px; }
+  .settings input[type=number] { width: 70px; }
+  .meter { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: #2c323c; vertical-align: 1px; margin-right: 8px; overflow: hidden; }
+  .meter > span { display: block; height: 100%; background: var(--accent); }
+  .meter.warn > span { background: var(--warn); } .meter.bad > span { background: var(--bad); }
 </style>
 </head>
 <body>
@@ -113,6 +154,7 @@
 <nav class="side">
   <div class="brand">TM</div>
   <a href="#main" data-tab="main">Main</a>
+  <a href="#agent" data-tab="agent">Agent <span class="badge" id="navBadge" hidden></span></a>
   <a href="#setup" data-tab="setup">Setup</a>
 </nav>
 <main>
@@ -120,6 +162,7 @@
     <h1 id="pageTitle">Main</h1>
     <div id="notice" class="hint" role="status"></div>
   </header>
+  <a id="agentBanner" class="banner" href="#agent" hidden></a>
 
   <div data-page="main">
   <section class="grid">
@@ -132,6 +175,12 @@
         <button id="stop">Stop</button>
         <label class="hint">Poll every <input id="interval" type="number" min="1" max="300" style="width:64px"> s</label>
       </div>
+      <div class="row">
+        <label class="hint">Mode <select id="mode"><option value="policies">Policies</option><option value="agent">Agent</option></select></label>
+        <label class="hint agent-only">Permissions <select id="permissionSet"></select></label>
+        <label class="hint agent-only" title="The agent's Teams writes are checked and shown but not carried out; alerts and memory are real"><input type="checkbox" id="dryRun"> Dry run</label>
+      </div>
+      <div class="hint" id="agentState"></div>
     </div>
     <div class="panel">
       <div class="label">Phone delivery</div>
@@ -179,6 +228,84 @@
   </section>
   </div>
 
+  <div data-page="agent" hidden>
+  <section class="panel" id="requestsPanel" hidden>
+    <div class="label">Waiting for you</div>
+    <ul class="requests" id="requests"></ul>
+  </section>
+
+  <section class="grid">
+    <div class="panel">
+      <div class="label">Agent</div>
+      <div class="value" id="agentStatus">Loading…</div>
+      <div class="hint" id="agentDetail"></div>
+    </div>
+    <div class="panel">
+      <div class="label">Claude usage</div>
+      <div class="value" id="usageNow">–</div>
+      <div class="hint" id="usageDetail"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="label">Transcript</div>
+      <select id="sessionPick" title="Work sessions of the last 30 days"><option value="">Latest session (follows live)</option></select>
+    </div>
+    <div class="hint" id="transcriptHead"></div>
+    <ol class="transcript" id="transcript"><li class="empty">No sessions yet.</li></ol>
+  </section>
+
+  <section class="panel">
+    <div class="label">Timers</div>
+    <ul class="events" id="timers"><li class="empty">No timers.</li></ul>
+    <div id="handoverBox" hidden>
+      <div class="panel-head" style="margin-top:12px">
+        <div class="label">Cancelled when you stopped</div>
+        <button id="dismissHandover">Dismiss</button>
+      </div>
+      <div class="hint">The agent's unfinished to-dos, now yours.</div>
+      <ul class="events" id="handover"></ul>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="tabs row" style="margin-top:0">
+        <button data-file="INSTRUCTIONS.md" class="active">Instructions</button>
+        <button data-file="MEMORY.md">Memory</button>
+      </div>
+      <div class="row" style="margin-top:0">
+        <span class="hint" id="fileState"></span>
+        <button id="saveFile" class="primary">Save</button>
+      </div>
+    </div>
+    <div class="hint" id="fileHint"></div>
+    <textarea id="fileText" class="code file-text" spellcheck="false"></textarea>
+    <details id="historyBox" style="margin-top:8px">
+      <summary>History</summary>
+      <ul class="events" id="history"></ul>
+    </details>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="label">Permission sets</div>
+      <div class="row" style="margin-top:0">
+        <button id="addSet">Add set</button>
+        <button id="revertSets">Revert</button>
+        <button id="saveSets" class="primary">Save</button>
+      </div>
+    </div>
+    <div class="hint">Each tool's value in each set. A tool a set doesn't list is denied. Dry run is the switch on the Main tab.</div>
+    <div class="sets-wrap"><table class="sets" id="sets"></table></div>
+    <details style="margin-top:8px">
+      <summary>Always allowed (no effect outside the system)</summary>
+      <ul class="always" id="always"></ul>
+    </details>
+  </section>
+  </div>
+
   <div data-page="setup" hidden>
   <section class="panel">
     <div class="panel-head">
@@ -197,6 +324,20 @@
       <label class="hint">Tell the phone when the monitor has been down for <input id="monitorDown" type="number" min="1" max="120" style="width:64px"> min</label>
     </div>
     <div class="hint">Only when it crashed or stopped polling, not when you stop it. The phone alarms per its own failure settings.</div>
+  </section>
+  <section class="panel" style="margin-top:12px">
+    <div class="label">Agent</div>
+    <div class="settings" id="agentSettings">
+      <label>Model <input data-setting="model" type="text" placeholder="Account default" style="width:180px"></label>
+      <label>Effort <select data-setting="effort"><option value="">Model default</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></label>
+      <label>Earlier messages per chat <input data-setting="earlierMessages" type="number" min="0" max="50"></label>
+      <label>Approval and question timeout <input data-setting="approvalTimeoutMinutes" type="number" min="1" max="1440"> min</label>
+      <label>A tool may run <input data-setting="toolNudgeMinutes" type="number" min="1" max="240"> min before a nudge,
+        <input data-setting="toolSteerMinutes" type="number" min="1" max="240"> before a steer, <input data-setting="toolStopMinutes" type="number" min="1" max="240"> before a stop</label>
+      <label>Stop when waiting for the model <input data-setting="apiStopMinutes" type="number" min="1" max="240"> min, or nothing happens <input data-setting="idleStopMinutes" type="number" min="1" max="240"> min</label>
+      <label><input data-setting="usageCapEnabled" type="checkbox"> Stop using the agent once the 5-hour window is <input data-setting="usageCapPercent" type="number" min="1" max="100"> % used (the policies take over until it resets)</label>
+    </div>
+    <div class="hint" id="signinHint"></div>
   </section>
   </div>
 </main>
@@ -283,6 +424,7 @@ function renderOverview(o) {
     " · " + d.phonesConnected + " phone" + (d.phonesConnected === 1 ? "" : "s") + " on WebSocket";
   if (document.activeElement !== $("transport")) $("transport").value = d.primaryTransport;
   if (o.chatListLoading && !chatList.requested) loadChats().catch(() => {}); // e.g. the monitor's first-run load
+  renderAgentSummary(o.agent);
 }
 
 const alertFailed = alert => !!alert && !alert.scheduled && !alert.delivered;
@@ -303,13 +445,38 @@ function messageHtml(e, time, result) {
     '<div class="text">' + escapeHtml(e.text) + "</div>" + result + "</div></li>";
 }
 
+const chip = (text, cls = "") => '<span class="chip ' + cls + '">' + escapeHtml(text) + "</span>";
+// The agent's own entries: an agent line with chips and an optional detail line.
+function agentHtml(e, title, detail = "", chips = [], cls = "system") {
+  return '<li class="event ' + cls + '"><div class="time">' + escapeHtml(when(e.at)) + '</div><div><span class="who">Agent</span> ' + escapeHtml(title) +
+    chips.join("") + (detail ? '<div class="text">' + escapeHtml(detail) + "</div>" : "") + "</div></li>";
+}
+const listed = messages => (messages || []).map(m => m.author + " in " + m.chat + ": " + m.text).join("\n");
+
 function eventHtml(e) {
-  if (e.kind === "message") return messageHtml(e, e.time || e.at, alertResult(e.alert, "Alerted"));
-  if (e.kind === "alert") return messageHtml(e, e.at, alertResult(e.alert, "Delayed alert sent"));
+  if (e.kind === "message") return messageHtml(e, e.time || e.at, e.agent ? '<div class="result muted">Given to the agent</div>' : alertResult(e.alert, "Alerted"));
+  if (e.kind === "alert") return messageHtml({ ...e, policies: [...(e.policies || []), ...(e.agentFailed ? ["agent failed"] : [])] }, e.at, alertResult(e.alert, e.agentFailed ? "Policy alert sent (the agent failed)" : "Delayed alert sent"));
   if (e.kind === "alert_cancelled") return messageHtml(e, e.at, '<div class="result muted">Delayed alert cancelled · ' + escapeHtml(e.reason || "") + "</div>");
+  if (e.kind === "agent_alert") return agentHtml(e, (e.alarm ? "Alarm: " : "Notification: ") + e.title, e.summary + (e.messages?.length ? "\n" + listed(e.messages) : ""),
+    [e.dryRun ? chip("dry run") : "", e.agentFailed ? chip("agent failed", "reason") : ""], "system") .replace("</div></li>", alertResult(e.alert, "Sent") + "</div></li>");
+  if (e.kind === "agent_log") return agentHtml(e, "note", e.text + (e.messages?.length ? "\n" + listed(e.messages) : ""));
+  if (e.kind === "agent_action") return agentHtml(e, e.tool + (e.chatName ? " in " + e.chatName : "") + (e.error ? " failed" : e.dryRun ? " (would have run)" : ""),
+    (e.summary || "") + (e.error ? "\n" + e.error : ""), [e.dryRun ? chip("dry run") : ""], e.error ? "error" : "system");
+  if (e.kind === "agent_approval") return agentHtml(e, "approval for " + e.tool + ": " + ({ approved: "approved", denied: "denied", expired: "no answer (denied)", cancelled: "cancelled" }[e.decision] || e.decision), e.summary || "");
+  if (e.kind === "agent_question") return agentHtml(e, "asked: " + (e.question || ""), e.status === "answered" ? "Answer: " + e.answer : e.status === "expired" ? "No answer" : "Cancelled");
+  if (e.kind === "agent_fallback") return agentHtml(e, "couldn't handle a message from " + e.author + " in " + e.chat + (e.sendAt ? ": the policies alert " + when(e.sendAt) : ": " + (e.result || "")),
+    e.reason || "", e.policies?.length ? e.policies.map(p => chip(p, "policy-chip")) : [], "error");
+  if (e.kind === "agent_session_failed") return agentHtml(e, "session failed" + (e.willRetry ? ", retrying in a minute" : ""), e.error || "", [], "error");
+  if (e.kind === "agent_stuck") return agentHtml(e, e.action + " after " + e.tool + " ran " + e.minutes + " min", "", [], "error");
   const system = { started: "Monitor started", stopped: "Monitor stopped", recovered: e.message,
     log_continued: "Log continued in a new file (the previous one reached 10 MB)",
-    chats_loaded: "Loaded " + e.count + " chats from Teams" + (e.people === undefined ? "" : ", " + e.otherChats + " more from its cache, and " + e.people + " people"), chats_cancelled: "Chat list reload cancelled; kept the previous list" }[e.kind];
+    chats_loaded: "Loaded " + e.count + " chats from Teams" + (e.people === undefined ? "" : ", " + e.otherChats + " more from its cache, and " + e.people + " people"), chats_cancelled: "Chat list reload cancelled; kept the previous list",
+    agent_mode: e.on ? "Agent mode on" : "Agent mode off: the policies handle messages",
+    agent_session_started: "Agent session started" + (e.messages ? " · " + e.messages + " message" + (e.messages === 1 ? "" : "s") : "") + (e.timers?.length ? " · timer " + e.timers.join(", ") : "") + (e.attempt > 1 ? " · attempt " + e.attempt : "") + (e.dryRun ? " · dry run" : ""),
+    agent_session_ended: e.stopped ? "Agent session stopped" : "Agent session ended" + (e.summary ? ": " + e.summary : ""),
+    agent_paused: "Agent paused until " + when(e.until) + ": " + e.reason,
+    timer_scheduled: "Agent timer set for " + when(e.dueAt) + ": " + e.note, timer_fired: "Agent timer fired" + (e.late ? " late" : "") + ": " + e.note,
+    timer_cancelled: "Agent timer cancelled (" + e.reason + "): " + e.note, teams_signin_refresh: "Reloaded Teams to refresh its sign-in for the agent" }[e.kind];
   const text = e.kind === "error" ? (e.chat ? e.chat + ": " : "") + e.error : system || e.kind;
   return '<li class="event ' + (e.kind === "error" ? "error" : "system") + '"><div class="time">' + escapeHtml(when(e.at)) + '</div><div class="text">' + escapeHtml(text) + "</div></li>";
 }
@@ -317,8 +484,8 @@ function eventHtml(e) {
 // A failed alert is both an alert and an error; anything that is neither is log.
 function categories(e) {
   const list = [];
-  if (e.alert || e.kind === "alert" || e.kind === "alert_cancelled") list.push("alerts");
-  if (e.kind === "error" || alertFailed(e.alert)) list.push("errors");
+  if (e.alert || ["alert", "alert_cancelled", "agent_alert"].includes(e.kind)) list.push("alerts");
+  if (["error", "agent_session_failed", "agent_fallback", "agent_stuck"].includes(e.kind) || (e.kind === "agent_action" && e.error) || alertFailed(e.alert)) list.push("errors");
   return list.length ? list : ["log"];
 }
 
@@ -335,7 +502,7 @@ function renderSessions(list) {
 function renderEvents() {
   const query = $("search").value.trim().toLowerCase();
   const shown = events.filter(e => categories(e).some(c => filters.has(c)) &&
-    (!query || [e.chat, e.author, e.text, e.error, ...(e.policies || [])].some(v => String(v || "").toLowerCase().includes(query))));
+    (!query || [e.chat, e.author, e.text, e.error, e.title, e.summary, e.note, e.tool, e.chatName, e.question, ...(e.policies || [])].some(v => String(v || "").toLowerCase().includes(query))));
   $("events").innerHTML = shown.length ? shown.map(eventHtml).join("") : '<li class="empty">Nothing to show.</li>';
 }
 
@@ -734,6 +901,358 @@ async function tryMessage() {
   }
 }
 
+// ---- agent (rounds 3 and 4) ---------------------------------------------------------
+let agentData = null, agentCatalog = null, setsDraft = null, setsSaved = null, setsCurrent = null;
+let currentFile = "INSTRUCTIONS.md", fileDirty = false, renderedRequestsKey = "";
+let sessionsList = [], transcriptId = null, transcriptAbort = null, transcriptGen = 0, followLatest = true;
+const answering = new Set();
+
+const short = (value, max = 140) => { const text = typeof value === "string" ? value : JSON.stringify(value); return text.length > max ? text.slice(0, max - 1) + "…" : text; };
+const tabNow = () => location.hash === "#agent" ? "agent" : location.hash === "#setup" ? "setup" : "main";
+
+function agentStateText(d) {
+  if (!d) return "";
+  if (d.mode !== "agent") return "The policies decide alerts.";
+  if (!d.signedIn) return "Agent: not signed in. Run claude setup-token in a terminal, put the token in .env as CLAUDE_CODE_OAUTH_TOKEN, and restart TM. The policies handle messages meanwhile.";
+  const st = d.status || {};
+  if (!d.monitorRunning) return "Agent mode is on; the agent runs while the monitor runs.";
+  if (!st.active) return "Agent mode is on; the agent starts with the next poll.";
+  if (st.paused) return "Agent paused until " + when(st.paused.until) + ": " + st.paused.reason + ". The policies handle messages meanwhile.";
+  const s = st.session;
+  if (s) {
+    const doing = { waiting: "waiting for you", tool: "running " + (s.tool || "a tool"), generating: "thinking", api: "waiting for the model", idle: "finishing", starting: "starting" }[s.phase] || s.phase;
+    return "Agent working: " + doing + (s.messages ? " · " + s.messages + " message" + (s.messages === 1 ? "" : "s") : "") + (s.timers?.length ? " · timer" : "") + (s.dryRun ? " · dry run" : "") + (s.attempt > 1 ? " · attempt " + s.attempt : "");
+  }
+  if (st.retryAt) return "Agent failed; retrying at " + when(st.retryAt) + ". The policies alert on schedule meanwhile.";
+  return "Agent idle: waiting for new messages" + (d.timers?.length ? " · " + d.timers.length + " timer" + (d.timers.length === 1 ? "" : "s") : "") + (d.dryRun ? " · dry run" : "");
+}
+
+function renderAgentSummary(a) {
+  if (!a) return;
+  if (document.activeElement !== $("mode")) $("mode").value = a.mode;
+  document.querySelectorAll(".agent-only").forEach(node => { node.hidden = a.mode !== "agent"; });
+  const sets = agentData?.sets || [{ id: a.permissionSet, name: a.setName }];
+  if (document.activeElement !== $("permissionSet")) {
+    const key = JSON.stringify(sets);
+    if ($("permissionSet").dataset.key !== key) { $("permissionSet").dataset.key = key; $("permissionSet").replaceChildren(...sets.map(set => el("option", { value: set.id }, set.name))); }
+    $("permissionSet").value = a.permissionSet;
+  }
+  $("dryRun").checked = !!a.dryRun;
+  const pending = agentData?.requests?.length ?? a.pending;
+  $("agentBanner").hidden = !pending || tabNow() === "agent";
+  $("agentBanner").textContent = pending ? "The agent is waiting for you: " + pending + " request" + (pending === 1 ? "" : "s") + ". Open the Agent tab to answer." : "";
+  $("navBadge").hidden = !pending;
+  $("navBadge").textContent = pending || "";
+  $("agentState").textContent = agentStateText(agentData ? { ...agentData, mode: a.mode, signedIn: a.signedIn, dryRun: a.dryRun } : a);
+}
+
+// ---- requests: approvals and questions -------------------------------------------------
+function countdown(r) {
+  const left = Math.max(0, Math.round((Date.parse(r.expiresAt) - Date.now()) / 1000));
+  return "expires in " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+}
+function paramList(input) {
+  return el("ul", { class: "params" }, ...Object.entries(input || {}).map(([key, value]) =>
+    el("li", {}, el("b", {}, key + ": "), Array.isArray(value) && value.every(v => typeof v === "string") ? value.join(", ") : typeof value === "string" ? value : JSON.stringify(value))));
+}
+async function answer(id, body, button) {
+  answering.add(id);
+  if (button) button.disabled = true;
+  try { await api("/api/agent/requests/answer", "POST", { id, ...body }); stickyNotice("Answer sent."); }
+  catch (error) { stickyNotice(error.message); }
+  finally { answering.delete(id); renderedRequestsKey = ""; loadAgent(); }
+}
+function requestCard(r) {
+  const timer = el("span", { class: "hint", "data-expires": r.expiresAt }, countdown(r));
+  if (r.kind === "question") {
+    const box = el("textarea", { placeholder: "Your answer" });
+    return el("li", { class: "request" },
+      el("div", { class: "head" }, el("strong", {}, "Question"), timer),
+      el("div", { class: "say", style: "margin-top:4px;white-space:pre-wrap" }, r.question),
+      r.messages?.length ? el("div", { class: "rendered" }, listed(r.messages)) : null,
+      r.options?.length ? el("div", { class: "row" }, ...r.options.map(option => el("button", { onclick: event => answer(r.id, { answer: option }, event.target) }, option))) : null,
+      box, el("div", { class: "row" }, el("button", { class: "primary", onclick: event => answer(r.id, { answer: box.value }, event.target) }, "Send answer")));
+  }
+  const p = r.preview || {};
+  return el("li", { class: "request" },
+    el("div", { class: "head" }, el("strong", {}, "Approve " + r.tool + "?"), p.chat?.name ? el("span", { class: "hint" }, "in " + p.chat.name) : null,
+      p.newChat ? el("span", { class: "hint" }, p.newChat) : null, r.dryRun ? el("span", { class: "chip" }, "dry run: approving won't change anything") : null, timer),
+    paramList(r.input),
+    p.rendered ? el("div", {}, el("div", { class: "hint", style: "margin-top:6px" }, "As Teams will show it:"), el("div", { class: "rendered" }, p.rendered)) : null,
+    p.message ? el("div", { class: "rendered" }, p.message) : null,
+    p.messages?.length ? el("div", { class: "rendered" }, listed(p.messages)) : null,
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: event => answer(r.id, { decision: "approve" }, event.target) }, "Approve"),
+      el("button", { onclick: event => answer(r.id, { decision: "deny" }, event.target) }, "Deny")));
+}
+function renderRequests(list) {
+  $("requestsPanel").hidden = !list.length;
+  const key = list.map(r => r.id).join();
+  if (key === renderedRequestsKey) return; // keep what's being typed
+  renderedRequestsKey = key;
+  $("requests").replaceChildren(...list.map(requestCard));
+}
+setInterval(() => document.querySelectorAll("[data-expires]").forEach(node => { node.textContent = countdown({ expiresAt: node.dataset.expires }); }), 1000);
+
+// ---- status, usage, timers ---------------------------------------------------------------
+function meter(fraction) {
+  const pct = Math.round((fraction || 0) * 100);
+  return '<span class="meter ' + (pct >= 90 ? "bad" : pct >= 70 ? "warn" : "") + '"><span style="width:' + Math.min(pct, 100) + '%"></span></span>' + pct + "%";
+}
+function renderAgentPanel(d) {
+  $("agentStatus").textContent = d.mode !== "agent" ? "Off (policies decide)" : !d.status?.active ? "Not running" : d.status.session ? "Working" : d.status.paused ? "Paused" : "Idle";
+  $("agentDetail").textContent = agentStateText(d);
+  const limits = d.usage?.limits, today = d.usage?.days?.[new Date().toLocaleDateString("en-CA")];
+  $("usageNow").innerHTML = limits?.fiveHour ? "5-hour " + meter(limits.fiveHour.utilization) : "No figures yet";
+  $("usageDetail").textContent = [limits?.fiveHour?.resetsAt ? "resets " + when(limits.fiveHour.resetsAt * 1000) : "",
+    limits?.sevenDay ? "week " + Math.round(limits.sevenDay.utilization * 100) + "%, resets " + when(limits.sevenDay.resetsAt * 1000) : "",
+    today ? "today: " + today.sessions + " session" + (today.sessions === 1 ? "" : "s") + ", " + Math.round((today.inputTokens + today.outputTokens + today.cacheReadTokens + today.cacheWriteTokens) / 1000) + "k tokens (≈ $" + today.costUsd.toFixed(2) + " at API prices)" : "",
+    "shared with your own Claude use"].filter(Boolean).join(" · ");
+  $("timers").replaceChildren(...(d.timers.length ? d.timers.map(t => el("li", { class: "event" }, el("div", { class: "time" }, when(t.dueAt)),
+    el("div", {}, el("span", { class: "say" }, t.note), t.chatName ? el("span", { class: "chip" }, t.chatName) : null,
+      el("span", { class: "chip" }, "if it fails: " + (t.onFailure?.alert || "notify") + (t.onFailure?.policies?.length ? " + policies" : "")),
+      el("div", { class: "row" }, el("button", { onclick: event => act(event.target, async () => { const r = await api("/api/agent/timers/cancel", "POST", { id: t.id }); loadAgent(); return r.requested ? "Cancelling…" : "Timer cancelled."; }) }, "Cancel")))))
+    : [el("li", { class: "empty" }, "No timers.")]));
+  $("handoverBox").hidden = !d.handover.length;
+  $("handover").replaceChildren(...d.handover.map(t => el("li", { class: "event" }, el("div", { class: "time" }, "was due " + when(t.dueAt)),
+    el("div", {}, el("span", { class: "say" }, t.note), t.chatName ? el("span", { class: "chip" }, t.chatName) : null))));
+  $("signinHint").textContent = d.signedIn ? "Claude: signed in with the token in .env." : "Claude: not signed in (no CLAUDE_CODE_OAUTH_TOKEN in .env).";
+  renderSettings(d.settings);
+}
+
+let agentLoading = false;
+async function loadAgent() {
+  if (agentLoading) return;
+  agentLoading = true;
+  try {
+    agentData = await api("/api/agent");
+    renderAgentSummary(agentData);
+    renderRequests(agentData.requests);
+    if (tabNow() === "agent" || tabNow() === "setup") renderAgentPanel(agentData);
+  } catch { /* the next refresh retries */ }
+  finally { agentLoading = false; }
+}
+
+// ---- transcript: live stream with a polling fallback --------------------------------------
+function sessionLabel(s) {
+  return when(s.startedAt) + " · " + (s.reason === "timer" ? "timer" : (s.messages ?? "?") + " message" + (s.messages === 1 ? "" : "s")) +
+    (s.dryRun ? " · dry run" : "") + (!s.ended ? " · running" : s.ok ? "" : " · failed");
+}
+async function loadSessions() {
+  try { sessionsList = await api("/api/agent/sessions?limit=300"); } catch { return; }
+  const pick = $("sessionPick"), chosen = pick.value;
+  const key = JSON.stringify(sessionsList.map(s => [s.id, s.ended, s.ok]));
+  if (pick.dataset.key !== key) {
+    pick.dataset.key = key;
+    pick.replaceChildren(el("option", { value: "" }, "Latest session (follows live)"), ...sessionsList.map(s => el("option", { value: s.id }, sessionLabel(s))));
+    pick.value = chosen;
+  }
+  const want = followLatest ? sessionsList[0]?.id || null : chosen;
+  if (want !== transcriptId) openTranscript(want);
+}
+function openTranscript(id) {
+  transcriptAbort?.abort();
+  transcriptAbort = null;
+  transcriptId = id;
+  const gen = ++transcriptGen;
+  $("transcript").replaceChildren();
+  const s = sessionsList.find(x => x.id === id);
+  $("transcriptHead").textContent = s ? "Session " + sessionLabel(s) + (s.set ? " · set: " + s.set : "") : "";
+  if (!id) { $("transcript").append(el("li", { class: "empty" }, "No sessions yet.")); return; }
+  streamTranscript(id, gen);
+}
+async function streamTranscript(id, gen) {
+  const controller = new AbortController();
+  transcriptAbort = controller;
+  let offset = 0;
+  try {
+    const response = await fetch("/api/agent/transcript/stream?session=" + encodeURIComponent(id), { headers: { Authorization: "Bearer " + token }, signal: controller.signal, cache: "no-store" });
+    if (!response.ok || !response.body) throw new Error("no stream");
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done || gen !== transcriptGen) return;
+      buffer += decoder.decode(value, { stream: true });
+      let cut;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
+        const data = chunk.split("\n").filter(line => line.startsWith("data: ")).map(line => line.slice(6)).join("");
+        if (!data || data === "{}") continue;
+        const parsed = JSON.parse(data);
+        offset = parsed.offset;
+        appendRecords(parsed.records);
+      }
+    }
+  } catch (error) {
+    if (controller.signal.aborted || gen !== transcriptGen) return;
+    // Streaming unavailable (e.g. a proxy buffering): poll instead.
+    for (let ended = false; !ended && gen === transcriptGen;) {
+      try {
+        const page = await api("/api/agent/transcript?session=" + encodeURIComponent(id) + "&offset=" + offset);
+        if (gen !== transcriptGen) return;
+        offset = page.offset;
+        appendRecords(page.records);
+        ended = page.records.some(r => r.type === "end");
+      } catch { /* try again */ }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  }
+}
+const pre = text => el("pre", {}, text);
+function appendRecords(records) {
+  const list = $("transcript");
+  const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+  for (const r of records) {
+    const time = el("span", { class: "who" }, new Date(r.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+    let node = null;
+    if (r.type === "start") node = el("li", { class: "note" }, time, "Session started · " + (r.reason === "timer" ? "timer " + (r.timers || []).join(", ") : (r.messages || 0) + " new message" + (r.messages === 1 ? "" : "s")) + " · " + (r.set || "") + (r.dryRun ? " · dry run" : "") + (r.attempt > 1 ? " · attempt " + r.attempt : ""));
+    else if (r.type === "prompt") {
+      // The new messages in full; the instructions and memory collapsed (round 4).
+      const cut = r.text.search(/\n\n(New Teams messages|More new Teams messages|Your timer)/);
+      const intro = cut > 0 && /^Instructions from the user/.test(r.text) ? r.text.slice(0, cut) : "", rest = intro ? r.text.slice(cut + 2) : r.text;
+      node = el("li", {}, time, el("span", { class: "who" }, "To the agent"),
+        intro ? el("details", {}, el("summary", {}, "Instructions and memory"), pre(intro)) : null, pre(rest));
+    }
+    else if (r.type === "thinking") node = el("li", {}, el("details", {}, el("summary", {}, time, "Thinking"), el("div", { class: "think" }, r.text)));
+    else if (r.type === "text") node = el("li", {}, time, el("span", { class: "who" }, "Agent"), el("div", { class: "say" }, r.text));
+    else if (r.type === "tool_call") node = el("li", { "data-call": r.id }, el("details", {}, el("summary", {}, time, el("span", { class: "tool-name" }, r.name), " ", short(r.input, 160)),
+      pre(JSON.stringify(r.input, null, 2))));
+    else if (r.type === "tool_result") {
+      const call = list.querySelector('[data-call="' + CSS.escape(r.id || "") + '"] details');
+      const result = el("pre", { class: r.isError ? "bad" : "" }, (r.isError ? "Error: " : "Result: ") + r.text);
+      if (call) { call.append(result); if (r.isError) call.querySelector("summary").append(el("span", { class: "chip reason" }, "failed")); continue; }
+      node = el("li", {}, time, result);
+    }
+    else if (r.type === "approval") node = el("li", { class: "note" }, time, "Waiting for your approval: " + r.tool);
+    else if (r.type === "question") node = el("li", { class: "note" }, time, "Asked you: " + r.question);
+    else if (r.type === "note") node = el("li", { class: "note" }, time, r.text);
+    else if (r.type === "error") node = el("li", { class: "bad" }, time, r.text);
+    else if (r.type === "end") node = el("li", { class: r.ok ? "note" : "bad" }, time, (r.stopped ? "Session stopped" : r.ok ? "Session ended" : "Session failed: " + (r.error || "")) +
+      (r.costUsd ? " · ≈ $" + r.costUsd.toFixed(3) + " at API prices" : "") + (r.memoryCommit ? " · memory changed" : ""));
+    if (node) list.append(node);
+  }
+  if (nearBottom && tabNow() === "agent" && records.length) window.scrollTo(0, document.body.scrollHeight);
+}
+$("sessionPick").onchange = () => { followLatest = !$("sessionPick").value; openTranscript(followLatest ? sessionsList[0]?.id || null : $("sessionPick").value); };
+
+// ---- instructions and memory ----------------------------------------------------------------
+const FILE_HINTS = {
+  "INSTRUCTIONS.md": "Your instructions: the agent reads them at the start of every work session and can't change them.",
+  "MEMORY.md": "The agent's memory: it edits this freely. Saving here overwrites any change it made since you opened it.",
+};
+async function loadFile(name) {
+  currentFile = name;
+  document.querySelectorAll("[data-file]").forEach(b => b.classList.toggle("active", b.dataset.file === name));
+  $("fileHint").textContent = FILE_HINTS[name];
+  try { const r = await api("/api/agent/file?name=" + encodeURIComponent(name)); $("fileText").value = r.text; fileDirty = false; $("fileState").textContent = ""; }
+  catch (error) { $("fileState").textContent = error.message; }
+  loadHistory();
+}
+async function loadHistory() {
+  let versions = [];
+  try { versions = (await api("/api/agent/history?name=" + encodeURIComponent(currentFile))).versions; } catch {}
+  $("history").replaceChildren(...(versions.length ? versions.map((v, i) => {
+    const box = el("div");
+    return el("li", { class: "event" }, el("div", { class: "time" }, when(v.at)),
+      el("div", {}, el("span", { class: "who" }, v.by), " " + v.subject.replace(/^\[dry run\]\s*/, ""), v.dryRun ? chip("dry run") : "",
+        el("div", { class: "row" },
+          el("button", { onclick: async () => { if (box.childNodes.length) return box.replaceChildren(); const d = await api("/api/agent/diff?name=" + encodeURIComponent(currentFile) + "&rev=" + v.rev); box.replaceChildren(diffView(d.diff)); } }, "Show change"),
+          i > 0 ? el("button", { onclick: event => restoreVersion(v, event.target) }, "Restore this version") : el("span", { class: "hint" }, "current")),
+        box));
+  }) : [el("li", { class: "empty" }, "No history yet.")]));
+}
+function diffView(text) {
+  const view = el("div", { class: "diff" });
+  for (const line of text.split("\n").filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)))
+    view.append(el("div", { class: line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "" }, line || " "));
+  return view;
+}
+async function restoreVersion(v, button) {
+  if (!confirm("Restore " + currentFile + " to the version of " + when(v.at) + "? The current text stays in the history.")) return;
+  await act(button, async () => { await api("/api/agent/restore", "POST", { name: currentFile, rev: v.rev }); await loadFile(currentFile); return "Restored."; });
+}
+document.querySelectorAll("[data-file]").forEach(button => button.onclick = () => {
+  if (fileDirty && !confirm("Discard your unsaved changes to " + currentFile + "?")) return;
+  loadFile(button.dataset.file);
+});
+$("fileText").oninput = () => { fileDirty = true; $("fileState").textContent = "Unsaved changes"; };
+$("saveFile").onclick = () => act($("saveFile"), async () => {
+  await api("/api/agent/file", "PUT", { name: currentFile, text: $("fileText").value });
+  fileDirty = false; $("fileState").textContent = ""; loadHistory();
+  return currentFile + " saved.";
+});
+
+// ---- permission sets -------------------------------------------------------------------------
+async function loadSets() {
+  try {
+    if (!agentCatalog) agentCatalog = await api("/api/agent/catalog");
+    const r = await api("/api/agent/sets");
+    setsSaved = r.sets; setsDraft = structuredClone(r.sets); setsCurrent = r.current;
+    renderSets();
+  } catch (error) { $("sets").replaceChildren(el("tr", {}, el("td", {}, "Could not load the permission sets: " + error.message))); }
+}
+function renderSets() {
+  if (!setsDraft || !agentCatalog) return;
+  const head = el("tr", {}, el("th", {}, "Tool"), ...setsDraft.map((set, index) => el("th", { class: set.id === setsCurrent ? "current" : "" },
+    el("input", { type: "text", value: set.name, oninput: event => { set.name = event.target.value; } }),
+    el("div", { class: "set-actions" },
+      el("button", { class: "icon", title: "Duplicate", onclick: () => { setsDraft.splice(index + 1, 0, { ...structuredClone(set), id: "set-" + Date.now().toString(36), name: set.name + " (copy)" }); renderSets(); } }, "Copy"),
+      el("button", { class: "icon", title: set.id === setsCurrent ? "In use: choose another set on the Main tab first" : "Delete", disabled: set.id === setsCurrent || setsDraft.length < 2,
+        onclick: () => { setsDraft.splice(index, 1); renderSets(); } }, "Delete")),
+    set.id === setsCurrent ? el("div", { class: "hint" }, "in use") : null)));
+  const rows = [];
+  let group = null;
+  for (const tool of agentCatalog.tools) {
+    if (tool.group !== group) { group = tool.group; rows.push(el("tr", {}, el("th", { class: "group", colspan: String(setsDraft.length + 1) }, group))); }
+    rows.push(el("tr", {}, el("td", { class: "tool" }, tool.name, el("span", { class: "hint" }, tool.doc)),
+      ...setsDraft.map(set => {
+        const value = set.tools[tool.name] || "deny";
+        const select = el("select", { class: value, onchange: event => { set.tools[tool.name] = event.target.value; event.target.className = event.target.value; } },
+          ...["allow", "ask", "deny"].map(v => el("option", { value: v }, { allow: "Allow", ask: "Ask", deny: "Deny" }[v])));
+        select.value = value;
+        return el("td", {}, select);
+      })));
+  }
+  $("sets").replaceChildren(el("thead", {}, head), el("tbody", {}, ...rows));
+  $("always").replaceChildren(...agentCatalog.always.map(tool => el("li", {}, tool.name + " — " + tool.doc)));
+}
+$("addSet").onclick = () => { setsDraft.push({ id: "set-" + Date.now().toString(36), name: "New set", tools: Object.fromEntries(agentCatalog.tools.map(t => [t.name, "deny"])) }); renderSets(); };
+$("revertSets").onclick = () => { setsDraft = structuredClone(setsSaved); renderSets(); notice("Reverted to the saved sets."); };
+$("saveSets").onclick = () => act($("saveSets"), async () => { await api("/api/agent/sets", "PUT", { sets: setsDraft }); await loadSets(); loadAgent(); return "Permission sets saved."; });
+
+// ---- the mode switch and settings ---------------------------------------------------------------
+async function setMode(body) {
+  try {
+    const r = await api("/api/agent/mode", "PUT", body);
+    stickyNotice(body.mode === "agent" ? "Agent mode on: the agent starts with the next poll." : body.mode === "policies" ? "Policies mode: the agent stops and the policies decide." :
+      body.dryRun !== undefined ? (body.dryRun ? "Dry run on: the agent's Teams writes are shown but not carried out." : "Dry run off.") : "Permission set changed: applies from the agent's next tool call.");
+    loadAgent();
+    return r;
+  } catch (error) { stickyNotice(error.message); loadAgent(); }
+}
+$("mode").onchange = () => setMode({ mode: $("mode").value });
+$("permissionSet").onchange = () => setMode({ permissionSet: $("permissionSet").value });
+$("dryRun").onchange = () => setMode({ dryRun: $("dryRun").checked });
+
+function renderSettings(settings) {
+  if (!settings) return;
+  document.querySelectorAll("[data-setting]").forEach(input => {
+    if (document.activeElement === input) return;
+    const value = settings[input.dataset.setting];
+    if (input.type === "checkbox") input.checked = !!value;
+    else input.value = value ?? "";
+  });
+}
+document.querySelectorAll("[data-setting]").forEach(input => input.onchange = async () => {
+  const key = input.dataset.setting;
+  const value = input.type === "checkbox" ? input.checked : input.type === "number" ? Math.round(Number(input.value)) : input.value.trim();
+  try { await api("/api/agent/settings", "PUT", { [key]: value }); stickyNotice("Saved."); }
+  catch (error) { stickyNotice(error.message); }
+  loadAgent();
+});
+$("dismissHandover").onclick = () => act($("dismissHandover"), async () => { await api("/api/agent/handover/dismiss", "POST"); loadAgent(); return "Dismissed."; });
+
 let refreshing = false, refreshQueued = false;
 async function refresh() {
   if (refreshing) { refreshQueued = true; return; } // e.g. a run picked mid-refresh
@@ -791,22 +1310,30 @@ $("tryChat").oninput = scheduleTry;
 $("tryText").oninput = scheduleTry;
 $("tryMentions").oninput = scheduleTry;
 $("reloadChats").onclick = reloadClicked;
+let agentTabLoaded = false;
 function showTab() {
-  const tab = location.hash === "#setup" ? "setup" : "main";
+  const tab = tabNow();
   document.querySelectorAll("[data-page]").forEach(page => { page.hidden = page.dataset.page !== tab; });
   document.querySelectorAll("[data-tab]").forEach(link => link.classList.toggle("active", link.dataset.tab === tab));
-  $("pageTitle").textContent = tab === "setup" ? "Setup" : "Main";
+  $("pageTitle").textContent = { main: "Main", agent: "Agent", setup: "Setup" }[tab];
+  if (tab === "agent" && !agentTabLoaded) { agentTabLoaded = true; loadFile(currentFile); loadSets(); loadSessions(); }
+  if (tab !== "main") loadAgent();
+  if (agentData) renderAgentSummary(agentData);
 }
 window.addEventListener("hashchange", showTab);
 showTab();
-window.addEventListener("beforeunload", event => { if (editing) event.preventDefault(); });
-$("loginForm").onsubmit = () => { token = $("tokenInput").value.trim(); try { localStorage.guiToken = token; } catch {} refresh(); };
+window.addEventListener("beforeunload", event => { if (editing || fileDirty) event.preventDefault(); });
+$("loginForm").onsubmit = () => { token = $("tokenInput").value.trim(); try { localStorage.guiToken = token; } catch {} refresh(); loadAgent(); };
 
 refresh();
+loadAgent();
 loadPolicies();
 loadChats().catch(() => {});
 setInterval(refresh, 5000);
 setInterval(renderPoll, 1000);
+// The agent's state: often on its tab, less often elsewhere (for the banner and the Main tab's line).
+setInterval(() => { if (tabNow() !== "main" || agentData?.mode === "agent" || agentData?.requests?.length) loadAgent(); }, 3000);
+setInterval(() => { if (tabNow() === "agent") loadSessions(); }, 5000);
 </script>
 </body>
 </html>

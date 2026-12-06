@@ -27,6 +27,7 @@ import { DASHBOARD_PAGE, DOWNLOAD_PAGE } from "./dashboard-page.mjs";
 import { bindNames, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, validatePolicies, withCurrentChatNames } from "./policies.mjs";
 import { normalize } from "./rules.mjs";
 import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from "./chat-list.mjs";
+import { agentRoute, agentSummary } from "./agent/gui-routes.mjs";
 
 const STOP_FILE = join(DATA_DIR, "STOP");
 const HEARTBEAT_FILE = join(DATA_DIR, "heartbeat.json");
@@ -280,9 +281,12 @@ function handleUpgrade(req, socket, token, options, head) {
 /** What the phone needs to know. Field names match the installed Android app. */
 async function phoneControlState(config) {
   const registration = await readFcmRegistration();
+  const agent = agentSummary(config);
   return {
     ...deliveryPolicy(config),
     fcm: { registrationStatus: registration ? "synced" : "unknown", registrationPresent: !!registration },
+    // The phone's main screen shows the PC's mode, read only (round 4).
+    agent: { mode: agent.mode, permissionSet: agent.setName, dryRun: agent.dryRun },
   };
 }
 
@@ -300,6 +304,7 @@ async function overview() {
     monitorDownMinutes: monitorDownMinutes(config),
     delivery: { ...deliveryPolicy(config), phonesConnected: alertClients.size,
       fcmConfigured: fcm.serviceAccountValid && !!fcm.projectId, fcmRegisteredAt: registration?.updatedAt || null },
+    agent: agentSummary(config),
   };
 }
 
@@ -423,6 +428,9 @@ async function route(req, res, url, { token, config }) {
     return sendJson(res, 200, { ok: true, ...(await phoneControlState(await loadConfig())) });
   }
 
+  const monitorRunning = async () => (await orchestratorStatus((await loadConfig()).pollIntervalMs)).running;
+  if (await agentRoute(req, res, url, { sendJson, readJsonBody, httpError, monitorRunning })) return;
+
   if (method === "GET" && path === "/api/tunnel/status") return sendJson(res, 200, tunnelStatus());
   if (method === "POST" && path === "/api/tunnel/start") return sendJson(res, 200, { ok: true, ...startTunnel(config?.gui?.port ?? 8090) });
   if (method === "POST" && path === "/api/tunnel/stop") return sendJson(res, 200, { ok: true, ...stopTunnel() });
@@ -440,7 +448,8 @@ export function startGui(config, websocketOptions) {
     try {
       const url = new URL(req.url, "http://x");
       if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        // no-store: after an update the browser must not keep showing the old page.
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         return res.end(DASHBOARD_PAGE);
       }
       if (req.method === "GET" && url.pathname === "/policy-lang.mjs") {

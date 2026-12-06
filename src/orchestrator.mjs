@@ -3,19 +3,24 @@
 // everything for the dashboard. One process, one step at a time.
 
 const CANCELLED = 'Monitor stopped before the alert was due';
+const CANCELLED_AGENT = 'The monitor stopped: you have taken over';
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from './local-paths.mjs';
 import { loadConfig } from './context.mjs';
-import { loadState, saveState, markSeen, logEvent, startEventSession } from './state.mjs';
+import { loadState, saveState, markSeen, logEvent, logEventToLatest, startEventSession } from './state.mjs';
+import { cancelAllRequests } from './agent/requests.mjs';
+import { cancelAllTimers } from './agent/timers.mjs';
+import { STATUS_FILE as AGENT_STATUS_FILE } from './agent/paths.mjs';
 import { createPoll } from './poll-status.mjs';
 import { isSelf } from './rules.mjs';
 import { matchPolicies, messageFacts, policiesOf } from './policies.mjs';
 import { cancelOrphanedAlerts, cancelPendingAlerts, scheduleAlert } from './delayed-alerts.mjs';
 import { chatListRequested, clearChatListRequest, readChatList, rememberChats, requestChatList, saveChatList } from './chat-list.mjs';
-import { sendAlert } from './alerts.mjs';
+import { sendAgentAlert, sendAlert } from './alerts.mjs';
+import { agentSettings } from './agent/settings.mjs';
 
 const STOP_FILE = join(DATA_DIR, 'STOP'), HEARTBEAT_FILE = join(DATA_DIR, 'heartbeat.json');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -38,11 +43,24 @@ export function hardStop({ maxHeartbeatAgeMs = 120000 } = {}) {
     process.kill(pid, 'SIGKILL');
     rmSync(HEARTBEAT_FILE, { force: true }); rmSync(STOP_FILE, { force: true });
     cancelOrphanedAlerts(CANCELLED);
+    // The agent's part of a deliberate stop (round 3): waiting approvals are cancelled and
+    // timers handed over. The harness exits when its parent's pipe closes.
+    for (const request of cancelAllRequests()) logEventToLatest({ kind: request.kind === 'question' ? 'agent_question' : 'agent_approval', tool: request.tool, question: request.question, decision: 'cancelled', status: 'cancelled' });
+    cancelAllTimers(CANCELLED_AGENT, logEventToLatest);
+    markAgentStopped();
     return { killed: true, pid };
   } catch (error) {
     if (error.code === 'ESRCH') return { killed: false, pid, reason: 'process not found' };
     throw error;
   }
+}
+
+// The dashboard reads the agent's status file; a killed monitor can't clear it itself.
+function markAgentStopped() {
+  try {
+    const status = JSON.parse(readFileSync(AGENT_STATUS_FILE, 'utf8'));
+    writeFileSync(AGENT_STATUS_FILE, JSON.stringify({ ...status, active: false, session: null, queued: 0, retryAt: null, updatedAt: new Date().toISOString() }, null, 2) + '\n');
+  } catch { /* no status yet */ }
 }
 
 /** Real Teams access over CDP. Loaded lazily so tests can inject fakes. */
@@ -58,17 +76,29 @@ export async function teamsIO() {
   };
 }
 
+/** One Teams job at a time: polls, and the agent's sign-in refresh (a Teams reload). */
+export function createLock() {
+  let tail = Promise.resolve();
+  return { run(work) { const result = tail.then(work, work); tail = result.catch(() => {}); return result; } };
+}
+
 /**
  * One pass over the unread chats. Messages older than startedAt are recorded as
  * seen but never alert, so a restart does not replay the unread backlog.
+ *
+ * In agent mode (agent given), new messages from other people go to the agent instead
+ * of the policies: agent.enqueue(items) once per poll. agent.skipUnread(chat) says
+ * whether a chat the agent marked unread still has nothing new (it is then left alone).
  */
-export async function pollOnce({ config, state, startedAt, io, deliver = sendAlert, poll }) {
+export async function pollOnce({ config, state, startedAt, io, deliver = sendAlert, poll, agent = null }) {
   const me = config.alerts?.mentionNames || [];
   const policies = policiesOf(config);
   const unread = await io.unread();
   rememberChats(unread);
   const meId = readChatList()?.me || null; // my Teams user ID, for mentions(me)
+  const forAgent = [];
   for (const chat of unread) {
+    try { if (agent?.skipUnread && await agent.skipUnread(chat)) continue; } catch { /* check failed: read it as usual */ }
     let messages;
     try { ({ messages } = await io.read(chat.name, chat.threadId)); }
     catch (error) {
@@ -83,8 +113,15 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
       if (!(Date.parse(message.time) >= Date.parse(startedAt))) continue;
       poll.state.handled++;
       const facts = messageFacts({ chat: chat.name, threadId: chat.threadId, message, me, meId });
+      const mine = facts.kind === 'self' || isSelf(message.author, me) || (meId && message.authorId === meId);
+      // Agent mode: the agent decides, the policies are its fallback. My own messages never wake it.
+      if (agent && !mine && chat.threadId) {
+        forAgent.push({ chat: { id: chat.threadId, name: chat.name, kind: /meeting_/.test(chat.threadId) ? 'meeting' : facts.kind }, message, facts, at: Date.parse(message.time) || Date.now() });
+        logEvent({ kind: 'message', chat: chat.name, chatKind: facts.kind, author: message.author, text: message.text.slice(0, 1000), time: message.time, policies: [], agent: true });
+        continue;
+      }
       // My own messages (and the self-chat) never alert; see isSelf.
-      const { matched, delaySeconds } = facts.kind === 'self' || isSelf(message.author, me)
+      const { matched, delaySeconds } = mine
         ? { matched: [], delaySeconds: null } : matchPolicies(policies, facts);
       const names = matched.map(policy => policy.name);
       const alert = { chat: chat.name, author: message.author, text: message.text, time: message.time };
@@ -118,9 +155,39 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
     }
   }
   await saveState(state);
+  if (agent && forAgent.length) agent.enqueue(forAgent);
 }
 
-export async function run({ io, deliver = sendAlert, signal, configLoader = loadConfig } = {}) {
+/** Agent mode's parts: Teams' sign-in, its web API, the agent's Teams operations and the runner. */
+async function createAgent({ getConfig, lock, deliver, deliverAgent, agentUnread }) {
+  const [{ createRunner }, { createTeamsOps }, { createTeamsApi }, { createTeamsAuth }] = await Promise.all([
+    import('./agent/runner.mjs'), import('./agent/teams-ops.mjs'), import('./teams-api.mjs'), import('./teams-auth.mjs')]);
+  const auth = createTeamsAuth({ log: logEvent });
+  auth.start();
+  const api = createTeamsApi({ auth, lock: work => lock.run(work) });
+  const ops = createTeamsOps({ api, auth, myName: () => getConfig().alerts?.mentionNames?.[0] || null,
+    onMarkedUnread: (chatId, latestId) => agentUnread.set(chatId, latestId) });
+  const runner = createRunner({ getConfig, ops, log: logEvent, deliverAlert: deliver, deliverAgentAlert: deliverAgent,
+    myName: () => getConfig().alerts?.mentionNames?.[0] || null });
+  return {
+    runner, auth,
+    // A chat the agent marked unread stays unread until something new arrives in it.
+    async skipUnread(chat) {
+      const marked = agentUnread.get(chat.threadId);
+      if (!marked) return false;
+      const latest = (await ops.latest([chat.threadId]))[chat.threadId];
+      if (latest && String(latest.id) === marked) return true;
+      agentUnread.delete(chat.threadId);
+      return false;
+    },
+    async stop(reason, { deactivate = false } = {}) {
+      try { await (deactivate ? runner.deactivate(reason) : runner.stop(reason)); }
+      finally { auth.stop(); }
+    },
+  };
+}
+
+export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAlert, signal, configLoader = loadConfig, agentFactory = createAgent } = {}) {
   let config = await configLoader();
   let other;
   try { other = JSON.parse(readFileSync(HEARTBEAT_FILE, 'utf8')); } catch {}
@@ -140,11 +207,22 @@ export async function run({ io, deliver = sendAlert, signal, configLoader = load
   startEventSession(); // each run logs to its own file
   cancelOrphanedAlerts(CANCELLED); // a crash or kill left these behind
   logEvent({ kind: 'started', pid: process.pid });
-  let lastError = null, chatListTried = false;
+  let lastError = null, chatListTried = false, agent = null, agentFailedAt = 0;
+  const lock = createLock(), agentUnread = new Map();
   try {
     while (!stopped()) {
       try { config = await configLoader(); } catch { /* keep the last valid config */ }
       const intervalMs = Math.max(1000, Number(config.pollIntervalMs) || 15000);
+      // The mode switch (round 4): the agent starts with the next poll and stops on a switch back.
+      const agentMode = agentSettings(config).mode === 'agent';
+      if (agentMode && !agent && Date.now() - agentFailedAt > 60_000) {
+        try { agent = await agentFactory({ getConfig: () => config, lock, deliver, deliverAgent, agentUnread }); logEvent({ kind: 'agent_mode', on: true }); }
+        catch (error) { agentFailedAt = Date.now(); logEvent({ kind: 'error', error: `Agent mode could not start, so the policies handle messages: ${errorText(error)}` }); }
+      } else if (!agentMode && agent) {
+        const stopping = agent; agent = null;
+        await stopping.stop('Switched to policies', { deactivate: true }).catch(error => logEvent({ kind: 'error', error: `Stopping the agent: ${errorText(error)}` }));
+        logEvent({ kind: 'agent_mode', on: false });
+      }
       // Only a real polling pass refreshes the heartbeat.
       try { writeFileSync(HEARTBEAT_FILE, JSON.stringify({ ...owner, at: new Date().toISOString() }) + '\n'); } catch {}
       // The dashboard's chat picker asks for the full list; load it once per run if missing.
@@ -171,7 +249,8 @@ export async function run({ io, deliver = sendAlert, signal, configLoader = load
       let failure;
       try {
         await poll.update();
-        await pollOnce({ config, state, startedAt, io, deliver, poll });
+        const agentPort = agent ? { enqueue: items => agent.runner.enqueue(items), skipUnread: chat => agent.skipUnread(chat) } : null;
+        await lock.run(() => pollOnce({ config, state, startedAt, io, deliver, poll, agent: agentPort }));
         if (lastError) logEvent({ kind: 'recovered', message: 'Teams polling works again.' });
         lastError = null;
       } catch (error) {
@@ -181,10 +260,16 @@ export async function run({ io, deliver = sendAlert, signal, configLoader = load
         lastError = errorText(error);
       } finally { await poll.finish(failure); }
       const next = Date.now() + intervalMs;
-      while (!stopped() && Date.now() < next) await sleep(250);
+      // Timers, stuck detection and retries run between polls too.
+      while (!stopped() && Date.now() < next) {
+        if (agent) await agent.runner.tick();
+        await sleep(250);
+      }
     }
   } finally {
     clearChatListRequest(); // nothing will load it until the monitor starts again
+    // A deliberate stop: the user has taken over (waiting approvals and timers are cancelled).
+    if (agent) await agent.stop(CANCELLED_AGENT).catch(error => logEvent({ kind: 'error', error: `Stopping the agent: ${errorText(error)}` }));
     await cancelPendingAlerts(CANCELLED);
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop);
     try { if (JSON.parse(readFileSync(HEARTBEAT_FILE, 'utf8')).runId === owner.runId) rmSync(HEARTBEAT_FILE, { force: true }); } catch {}

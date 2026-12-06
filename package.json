@@ -23,5 +23,9 @@
     "gui:stop": "bun --env-file=.env scripts/gui-supervisor.mjs stop",
     "unread": "bun --env-file=.env src/cli.mjs unread",
     "chats": "bun --env-file=.env src/cli.mjs chats"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.337",
+    "zod": "4"
   }
 }
