@@ -612,7 +612,19 @@ The phone app shows the agent's alerts (commit 23c5f8b): "Agent: <title>", the s
 
 Left: a first live run in agent mode on the user's PC (quit prod's tray, start TM — MVP, switch Mode to Agent with Dry run on, write the instructions on the Agent tab), and installing the new TM MVP app.
 
+## Test tenant (December 6, 2026)
+
+The user set up a Microsoft 365 Business Basic trial, `gmmstest2.onmicrosoft.com` (ends January 5, 2027, renewal cancelled; security defaults off at the user's request). userb is the monitored user and admin; Alice Cohen and "Snow, Bob R (QA)" are test users (Bob's name copies the "Last, First (Dept)" names in the user's work tenant). Each signs in to Teams on the web in an isolated Chrome profile under the gitignored `test-home/` (`scripts/test-tenant-browser.ps1`, ports 9230–9232), and `scripts/test-tenant-run.ps1` runs the dashboard and monitor on port 8092 with `test-home/` as their home, no tunnel and no phone. `scripts/test-tenant-as.mjs` acts as any test user through their browser. Accounts are in `test-home/accounts.txt`.
+
+Checked live there:
+- A DM, a plain group message, a mention of me and mentions of others, typed through Teams' own compose box and sent through its services: each gives the expected policies, and `mentions("Snow, Bob R (QA)")` matches by user ID, a label of just "Bob" included.
+- Group chats through Teams' services: creating one, history paging (`backwardLink`), rename, removing and adding a member. Each change shows in the chat as a `ThreadActivity` message.
+- Teams caches a new message before its chat is opened (within 10 s, another chat open).
+- Teams' own client sends one mention span per person with the full name; the per-word form also occurs, and both are read.
+
+What it found (fixed in cf090b3 and 1462f34): Teams on the web calls its services from workers reachable only by auto-attaching through the page; it shows authors and times outside the message element; a row's hover toolbar has a hidden focus helper that the chat opener clicked; a failed read after opening a chat lost its messages (now retried); split mentions read as separate people's words; and my user ID wasn't known before I had sent anything.
+
 ## Still to verify
 
-- That our own call with a token picked up from Teams' requests works (start with a read-only call). Then the calls not recorded yet: mentions, older history, sharing an attachment with other people, new chats, members, rename.
-- Whether Teams writes new messages to the cache before the chat is opened. It needs a real incoming message, so it's checked during implementation.
+- Sharing an attachment with other people (the self-chat needed no sharing call).
+- A full agent-mode session against the test tenant.

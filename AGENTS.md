@@ -62,6 +62,16 @@ Android invariants that still apply: notification channels are immutable (`alert
 - Teams' message cache has two live stores, `replychains` and `replychains-2`: read both and keep the newest `version` of each message. The index `latestDeliveryTimeByConversationId` ([chat, time]) makes per-chat reads take milliseconds.
 - The monitor may restart Teams with `--remote-debugging-port=9222` scoped to that process.
 
+## Test tenant
+
+A Microsoft 365 Business Basic trial for testing the MVP without the user's work Teams (December 6, 2026): `gmmstest2.onmicrosoft.com`, until January 5, 2027 (renewal cancelled, security defaults off at the user's request). userb (admin, the monitored user), Alice Cohen and "Snow, Bob R (QA)". Details and the user's chosen passwords (not sensitive, user's words) are in the gitignored `test-home/accounts.txt`; the design doc has what was tested.
+
+- Each user has Teams on the web in its own Chrome profile under `test-home/browsers/` (`scripts/test-tenant-browser.ps1 -Name <user> -Port <port>`: userb/admin 9230, alice 9231, bob 9232). Never sign the test accounts into the Teams desktop app or Windows, and never follow a Teams deep link there: its page offers to launch the desktop app, which is the user's work Teams.
+- `scripts/test-tenant-run.ps1` runs the dashboard (port 8092) and monitor with `test-home/` as their home and `TEAMS_CDP_PORT` set, which makes the monitor use that browser and never kill or launch the Teams desktop app. No tunnel, no phone. It runs next to prod.
+- `bun scripts/test-tenant-as.mjs <user> <command>` sends, DMs, creates group chats, changes members and reads history as a test user, through Teams' services with that user's sign-in.
+- Typing passwords into Microsoft's sign-in is the user's job; the Graph sign-in for admin work was the device-code flow approved in userb's browser.
+- Teams on the web differs from the desktop app: it calls its services from workers reached only through auto-attach on the page; authors and times sit outside the message element (the message object has them); opening a chat marks it read even if reading it then fails.
+
 ## Desktop / process operations
 
 - Tray (`scripts/windows/TeamsMonitorTray.cs`) owns a Windows job containing the GUI supervisor, GUI, monitor and tunnel; Quit closes the job. Duplicate launch reopens the window. No autostart/Task Scheduler/service (rejected by the user).
