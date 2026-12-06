@@ -14,10 +14,14 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './local-paths.mjs';
+import { DEFAULT_PORT } from './teams.mjs';
 
 export const TOKENS_FILE = join(DATA_DIR, 'teams-tokens.json');
-const DEFAULT_PORT = 9222;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Teams' own host: the desktop app and the web use teams.microsoft.com; teams.cloud.microsoft is its newer web address.
+const TEAMS_HOST = /^teams\.(microsoft\.com|cloud\.microsoft)$/;
+const isTeamsUrl = url => { try { return TEAMS_HOST.test(new URL(url).host); } catch { return false; } };
 
 // Which service a request belongs to, and the base URL our calls use for it.
 export function classifyRequest(url) {
@@ -25,9 +29,9 @@ export function classifyRequest(url) {
   try { parsed = new URL(url); } catch { return null; }
   const { host, pathname, origin } = parsed;
   const chat = pathname.match(/^(\/api\/chatsvc\/[^/]+)\//);
-  if (host === 'teams.microsoft.com' && chat) return { service: 'chatsvc', base: origin + chat[1] };
+  if (TEAMS_HOST.test(host) && chat) return { service: 'chatsvc', base: origin + chat[1] };
   const mt = pathname.match(/^(\/api\/mt\/[^/]+)\//);
-  if (host === 'teams.microsoft.com' && mt) return { service: 'mt', base: origin + mt[1] };
+  if (TEAMS_HOST.test(host) && mt) return { service: 'mt', base: origin + mt[1] };
   if (host === 'substrate.office.com') return { service: 'substrate', base: origin };
   if (host.endsWith('-my.sharepoint.com')) return { service: 'onedrive', base: origin };
   if (host.endsWith('.sharepoint.com')) return { service: 'sharepoint', base: origin };
@@ -119,7 +123,7 @@ export function createTeamsAuth({ port = DEFAULT_PORT, file = TOKENS_FILE, log =
     const live = new Set();
     for (const target of targets) {
       if (!['page', 'worker', 'service_worker', 'shared_worker'].includes(target.type)) continue;
-      if (!/teams\.(microsoft|cloud)\.com/.test(target.url)) continue;
+      if (!isTeamsUrl(target.url)) continue;
       live.add(target.id);
       attach(target);
     }
@@ -179,8 +183,8 @@ export function createTeamsAuth({ port = DEFAULT_PORT, file = TOKENS_FILE, log =
       const started = Date.now();
       let targets = [];
       try { targets = await (await fetch(`http://localhost:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json(); } catch {}
-      const page = targets.find(target => target.type === 'page' && /teams\.microsoft\.com\/v2\/#/.test(target.url))
-        || targets.find(target => target.type === 'page' && /teams\.microsoft\.com/.test(target.url));
+      const page = targets.find(target => target.type === 'page' && isTeamsUrl(target.url) && /\/v2\//.test(target.url))
+        || targets.find(target => target.type === 'page' && isTeamsUrl(target.url));
       if (!page) throw new Error('Teams is not reachable on its debug port');
       log({ kind: 'teams_signin_refresh', service });
       await new Promise((resolve, reject) => {

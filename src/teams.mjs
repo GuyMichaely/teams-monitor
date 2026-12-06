@@ -7,7 +7,10 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 
-const DEFAULT_PORT = 9222;
+// TEAMS_CDP_PORT points the monitor at an isolated test browser (scripts/test-tenant-browser.ps1)
+// instead of the Teams desktop app. Then the desktop app is never killed or launched.
+export const TEST_BROWSER_PORT = Number(process.env.TEAMS_CDP_PORT) || null;
+export const DEFAULT_PORT = TEST_BROWSER_PORT || 9222;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Open a CDP websocket to a specific target and return a small send() helper. */
@@ -42,7 +45,7 @@ function connect(wsUrl) {
   return { send, ready, close: () => ws.close() };
 }
 
-const isTeamsPage = (t) => t.type === "page" && t.url.includes("teams.microsoft.com");
+const isTeamsPage = (t) => t.type === "page" && /^https:\/\/teams\.(microsoft\.com|cloud\.microsoft)\//.test(t.url);
 
 /** Fetch the CDP target list, or null if the debug port isn't reachable. */
 async function listTargets(port) {
@@ -99,6 +102,9 @@ function launchTeams(port) {
  */
 export async function ensureTeams(port = DEFAULT_PORT) {
   if ((await listTargets(port))?.some(isTeamsPage)) return;
+  if (TEST_BROWSER_PORT || port !== 9222) {
+    throw new Error(`No Teams page in the test browser on port ${port}. Start it with scripts/test-tenant-browser.ps1.`);
+  }
   if (process.platform !== "win32") {
     throw new Error("Teams auto-relaunch is only implemented on Windows.");
   }

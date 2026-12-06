@@ -15,3 +15,5 @@ config/*.json.migrated.bak
 context/user-profile.md
 automation/policy.ts
 automation/policy.ts.*.ts
+# Test tenant: isolated browser profiles, config and data.
+test-home/
