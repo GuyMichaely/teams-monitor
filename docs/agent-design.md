@@ -571,7 +571,7 @@ The user did each action once in the self-chat (`48:notes`) while a passive reco
 | React / remove | `PUT …/messages/<id>/properties?name=emotions` with `{"emotions":{"key":"surprised","value":<ms>}}`; removing is `DELETE` on the same URL with `{"emotions":{"key":"surprised"}}`. |
 | Reply with quote | A normal send whose `content` starts with `<blockquote itemtype="http://schema.skype.com/Reply" itemid="<id>">` (author's `mri`, the time, a text preview), plus `properties.qtdMsgs` listing the quoted message. |
 | Delete | `DELETE …/messages/<id>?behavior=softDelete` |
-| Attachment | 1. `PUT https://<tenant>-my.sharepoint.com/personal/<user>/_api/v2.0/drive/root:/Microsoft Teams Chat Files/<name>:/content?@name.conflictBehavior=rename` with the raw bytes. 2. A normal send with the file in `properties.files` (item ID, name, type, URLs, `@type: "http://schema.skype.com/File"`). In the self-chat no sharing call was needed; a chat with other people probably needs one, not yet seen. |
+| Attachment | 1. `PUT https://<tenant>-my.sharepoint.com/personal/<user>/_api/v2.0/drive/root:/Microsoft Teams Chat Files/<name>:/content?@name.conflictBehavior=rename` with the raw bytes. 2. A normal send with the file in `properties.files` (item ID, name, type, URLs, `@type: "http://schema.skype.com/File"`). In the self-chat no sharing call was needed. With other people (recorded in the test tenant), Teams on the web calls `POST …/driveItem/invite` between the two with the members' email addresses and `roles: ["write"]`, which makes the organization's default link ("Anyone with the link can edit" there). |
 | Mark unread | `PUT …/properties?name=consumptionHorizonBookmark` with `"<message id>;<now>;<client id>"`. |
 | Mark read | The same with `"0;<now>;0"`. Opening a chat also sets `…/properties?name=consumptionhorizon` to `"<last message id>;<now>;<client id>"`. |
 | Server search | `POST https://substrate.office.com/searchservice/api/v2/query`, with an `EntityRequests` entry of `entityType: "Message"`, `contentSources: ["Teams"]` and the query string. The same call also searches files and events. |
@@ -583,7 +583,7 @@ The user did each action once in the self-chat (`48:notes`) while a passive reco
 - **How Teams' calls authenticate** (checked the same day, with header names and token claims only, never values):
   - The chat calls come from one of Teams' web workers (`precompiled-web-worker`), not the page.
   - **The chat service takes `Authorization: Bearer <JWT>`** with audience `https://ic3.teams.office.com`, scope `Teams.AccessAsUser.All`. **No cookies.** The token lasts about 24 hours (1,445 minutes).
-  - Teams' middle tier (`/api/mt/…`, used for people lookups) takes a token for `https://api.spaces.skype.com`, also about 23 hours. SharePoint (uploads) and Substrate (search) requests come from the page, each with a token for its own service.
+  - Teams' middle tier (`/api/mt/…`, used for people lookups) takes a token for `https://api.spaces.skype.com`, also about 23 hours. SharePoint (uploads) and Substrate (search) requests come from the page, each with a token for its own service. (Teams on the web: see Attachments below.)
   - The other headers are `behavioroverride`, `clientinfo` and a few `x-ms-…` ones, nothing secret.
 - **Teams keeps its tokens encrypted** in the page's `localStorage` (`tmp.auth.v1.<user>.Token.<service>`, holding `encryptedToken` and `iv`).
 - **Dead ends:**
@@ -624,7 +624,17 @@ Checked live there:
 
 What it found (fixed in cf090b3 and 1462f34): Teams on the web calls its services from workers reachable only by auto-attaching through the page; it shows authors and times outside the message element; a row's hover toolbar has a hidden focus helper that the chat opener clicked; a failed read after opening a chat lost its messages (now retried); split mentions read as separate people's words; and my user ID wasn't known before I had sent anything.
 
+### Attachments (December 6, 2026)
+
+Teams on the web never calls Microsoft Graph, so the agent's files no longer use it. They go through OneDrive's own API (`https://<org>-my.sharepoint.com/_api/v2.0/…`) with the SharePoint token Teams uses there. Teams calls OneDrive on every page load, so a reload (the usual token refresh) supplies the token. The token also works on the organization's other SharePoint sites.
+
+- **Sending:** upload to `me/drive/root:/Microsoft Teams Chat Files/<name>:/content` (renamed on a clash, as Teams does), then `me/drive/items/<id>/invite` for the chat's other members by user ID, with `roles: ["write"]`, `requireSignIn: true` and `sendInvitation: false`.
+  - This gives just those people edit access and makes no link. Teams' own share makes the organization's default link instead, which in the test tenant is anyone with the link.
+  - Without the two flags the call is refused.
+- **Reading:** `GET <the file's site>/_api/v2.0/drives/<drive>/items/<item>/content`, only for a `*.sharepoint.com` site.
+
+Checked live: as the monitored user, the agent's code read a file Alice had sent through Teams. It sent a file to the group chat and to the self-chat. Bob downloaded the group chat's file, and Alice's Teams showed it like a file she had sent herself, with its preview.
+
 ## Still to verify
 
-- Sharing an attachment with other people (the self-chat needed no sharing call).
 - A full agent-mode session against the test tenant.

@@ -1,7 +1,7 @@
 // Teams' sign-in, reused for the agent's own calls to Teams' services.
 //
 // Teams signs each request with a bearer token per service (chat service, people,
-// search, SharePoint, Graph), about a day long, with no cookies (measured December 6,
+// search, OneDrive), about a day long, with no cookies (measured December 6,
 // 2026). The monitor watches Teams' own requests over the debug port and keeps the
 // newest token per service; our calls send it with the headers Teams sends. The user
 // allowed keeping tokens on disk and in logs (December 6, 2026), so they survive a
@@ -33,9 +33,8 @@ export function classifyRequest(url) {
   const mt = pathname.match(/^(\/api\/mt\/[^/]+)\//);
   if (TEAMS_HOST.test(host) && mt) return { service: 'mt', base: origin + mt[1] };
   if (host === 'substrate.office.com') return { service: 'substrate', base: origin };
+  // The user's OneDrive; its token is SharePoint's, good for the organization's other sites too.
   if (host.endsWith('-my.sharepoint.com')) return { service: 'onedrive', base: origin };
-  if (host.endsWith('.sharepoint.com')) return { service: 'sharepoint', base: origin };
-  if (host === 'graph.microsoft.com') return { service: 'graph', base: origin };
   return null;
 }
 

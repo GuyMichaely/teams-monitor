@@ -6,7 +6,7 @@
 //
 //   chat service  https://teams.cloud.microsoft/api/chatsvc/<region>/v1/...
 //   search        https://substrate.office.com/searchservice/api/v2/query
-//   files         Microsoft Graph with Teams' own token (OneDrive "Microsoft Teams Chat Files")
+//   files         https://<org>-my.sharepoint.com/_api/v2.0/... (OneDrive "Microsoft Teams Chat Files")
 
 import { randomUUID } from 'node:crypto';
 
@@ -134,7 +134,10 @@ export function createTeamsApi({ auth, lock = work => work(), timeoutMs = 30_000
       return (value?.EntitySets || []).flatMap(set => set.ResultSets || []).flatMap(set => set.Results || []);
     },
 
-    // ---- files, through Microsoft Graph with Teams' token ----------------------
-    graph: (method, path, options) => request('graph', method, path, { base: 'https://graph.microsoft.com', ...options }),
+    // ---- files: OneDrive's own API (SharePoint v2.0), as Teams on the web calls it ----
+    // Teams on the web never calls Graph; its SharePoint token (captured from the OneDrive
+    // call it makes on every load) works on any of the organization's SharePoint sites.
+    // A path is on the user's OneDrive host; a full URL may be any SharePoint site.
+    onedrive: (method, pathOrUrl, options) => request('onedrive', method, pathOrUrl, options),
   };
 }

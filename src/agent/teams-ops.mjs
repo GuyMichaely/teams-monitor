@@ -101,7 +101,10 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
     return full;
   }
 
-  // Upload to the user's OneDrive "Microsoft Teams Chat Files" (as Teams does) and share with the chat.
+  // Upload to the user's OneDrive "Microsoft Teams Chat Files" as Teams on the web does
+  // (recorded December 6, 2026), then share it with the chat's other members. Teams' own
+  // share makes the organization's default link (in the test tenant "Anyone with the link
+  // can edit"); ours gives just those people edit access (the role Teams asks for) and makes no link.
   async function uploadAttachments(paths, members, me) {
     const files = [];
     for (const path of paths || []) {
@@ -110,19 +113,18 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
       try { size = statSync(full).size; } catch { throw new OpError(`No such file in your home folder: ${path}`); }
       if (size > MAX_ATTACHMENT_BYTES) throw new OpError(`${path} is over 25 MB.`);
       const name = basename(full);
-      const { value: item } = await api.graph('PUT', `/v1.0/me/drive/root:/Microsoft%20Teams%20Chat%20Files/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=rename`,
+      const { value: item } = await api.onedrive('PUT', `/_api/v2.0/me/drive/root:/Microsoft%20Teams%20Chat%20Files/${encodeURIComponent(name)}:/content?@name.conflictBehavior=rename&$select=id,name,webUrl,sharepointIds,parentReference`,
         { body: new Uint8Array(readFileSync(full)), headers: { 'content-type': 'application/octet-stream' } });
-      const { value: details } = await api.graph('GET', `/v1.0/me/drive/items/${item.id}?$select=id,name,webUrl,sharepointIds,parentReference`);
       const others = members.filter(id => id !== me && /^8:orgid:/.test(id)).map(id => ({ objectId: id.replace(/^8:orgid:/, '') }));
-      if (others.length) await api.graph('POST', `/v1.0/me/drive/items/${item.id}/invite`, { body: { recipients: others, roles: ['read'], requireSignIn: true, sendInvitation: false } });
-      const ids = details.sharepointIds || {};
+      if (others.length) await api.onedrive('POST', `/_api/v2.0/me/drive/items/${item.id}/invite`, { body: { recipients: others, roles: ['write'], requireSignIn: true, sendInvitation: false } });
+      const ids = item.sharepointIds || {};
       const siteUrl = (ids.siteUrl || '').replace(/\/?$/, '/');
-      const type = extname(details.name).slice(1).toLowerCase();
-      files.push({ itemid: ids.listItemUniqueId, fileName: details.name, fileType: type,
-        fileInfo: { itemId: details.id, fileUrl: details.webUrl, siteUrl, serverRelativeUrl: '', shareUrl: null, shareId: null },
+      const type = extname(item.name).slice(1).toLowerCase();
+      files.push({ itemid: ids.listItemUniqueId, fileName: item.name, fileType: type,
+        fileInfo: { itemId: item.id, fileUrl: item.webUrl, siteUrl, serverRelativeUrl: '', shareUrl: null, shareId: null },
         fileChicletState: { serviceName: 'p2p', state: 'active' }, '@type': 'http://schema.skype.com/File', version: 2, id: ids.listItemUniqueId,
-        baseUrl: siteUrl, objectUrl: details.webUrl, openUrl: null, type, title: details.name, state: 'active', permissionScope: 'Organization',
-        sharepointIds: { driveId: details.parentReference?.driveId, listId: ids.listId, listItemUniqueId: ids.listItemUniqueId, siteId: ids.siteId, siteUrl: ids.siteUrl, webId: ids.webId } });
+        baseUrl: siteUrl, objectUrl: item.webUrl, openUrl: null, type, title: item.name, state: 'active',
+        sharepointIds: { driveId: item.parentReference?.driveId, listId: ids.listId, listItemUniqueId: ids.listItemUniqueId, siteId: ids.siteId, siteUrl: ids.siteUrl, webId: ids.webId } });
     }
     return files;
   }
@@ -219,8 +221,10 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
       const entry = files.find(f => String(f.itemid || f.id) === String(file)) || files.find(f => (f.fileName || f.title) === file);
       if (!entry) throw new OpError(`Message ${messageId} has no attachment ${file}. Its attachments: ${files.map(f => `${f.itemid || f.id} (${f.fileName || f.title})`).join(', ') || 'none'}.`);
       const driveId = entry.sharepointIds?.driveId, itemId = entry.fileInfo?.itemId;
-      if (!driveId || !itemId) throw new OpError('This attachment has no OneDrive or SharePoint location Teams can read.');
-      const response = await api.request('graph', 'GET', `/v1.0/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}/content`, { base: 'https://graph.microsoft.com', raw: true });
+      let site = null;
+      try { site = new URL(entry.sharepointIds?.siteUrl || entry.baseUrl).origin; } catch {}
+      if (!driveId || !itemId || !/^https:\/\/[a-z0-9-]+\.sharepoint\.com$/i.test(site || '')) throw new OpError('This attachment has no OneDrive or SharePoint location Teams can read.');
+      const response = await api.onedrive('GET', `${site}/_api/v2.0/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}/content`, { raw: true });
       if (!response.ok) throw new OpError(`Could not download the file (HTTP ${response.status}).`);
       const bytes = new Uint8Array(await response.arrayBuffer());
       const name = String(entry.fileName || entry.title || 'file').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
