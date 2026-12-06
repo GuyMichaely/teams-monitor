@@ -1,13 +1,13 @@
 # Agent mode: design decisions
 
-The record of the agent design rounds held with the user before any implementation. Nothing here is built yet, except the phone and PC failure work in "Done already". Rounds 1 to 3 are decided. Round 4 is still to come. The user's rule: a round isn't left until all of its decisions are made.
+The record of the agent design rounds held with the user before any implementation. Nothing here is built yet, except the phone and PC failure work in "Done already". Rounds 1 to 4 are decided. The user's rule: a round isn't left until all of its decisions are made.
 
 Each decision is marked with who decided it when that matters:
 - **(user)**: the user decided it.
 - **(agreed)**: Claude proposed it, and the user accepted it or didn't object when asked.
 - **Rejected / dropped**: considered and turned down, kept so it isn't proposed again.
 
-Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran November 28–29, and round 2 on November 29.
+Dates: the ideation was on November 28, 2026 and was put on hold. Round 1 ran November 28–29, round 2 on November 29, round 3 from November 29 to December 6, and round 4 on December 6.
 
 ## Goal
 
@@ -348,7 +348,7 @@ These came up while writing this doc and were settled before round 3:
 ### Dry run
 
 - **Dry run never writes (user).** It's **a switch that works with any set,** not a set or a per-tool value (user: they want dry run to combine with Ask).
-  - **The switch sits next to the choice of set** in the mode switch (round 4).
+  - **The switch sits next to the choice of set** in the mode switch (see round 4).
   - With it on, a call to a Teams write or an extra tool (Bash, web):
 
 | The tool's value | Dry run off | Dry run on |
@@ -435,15 +435,97 @@ These came up while writing this doc and were settled before round 3:
   - **Claude's choice:** sign in once into the agent's config folder, so the login renews itself like a normal CLI login. If that doesn't work in the spike, fall back to `claude setup-token` (a one-year token from the subscription, kept in `.env`).
   - Same account either way, so usage limits are shared with the user's own Claude use.
 
-## Next rounds
+## Round 4: UX (decided December 6, 2026)
 
-- **Round 4: UX.**
-  - The dashboard Agent tab: transcript, timers, the handover list, the instructions and memory editor, history.
-  - Approvals and `ask_user` questions on the dashboard.
-  - How agent alerts look on the phone (summary, listed messages, alarm or notification).
-  - The mode switch: policy or agent, the permission set, and the dry run switch. Plus editing the permission sets.
-  - Whether to have a button that undoes a dry run's memory changes.
-  - Usage limits.
+The user accepted Claude's proposals except where marked, without reading every detail: they'll form a real opinion once they see the thing built. Treat this round as a starting point to adjust after trying it, not a fixed spec.
+
+### Layout
+
+- **Main tab:** the Monitor panel gains the mode switch: Policies or Agent, the permission set, and Dry run (agreed).
+- **A new Agent tab, between Main and Setup (agreed):**
+  - pending approvals and `ask_user` questions at the top;
+  - the transcript;
+  - timers and the handover list;
+  - the instructions and memory editor;
+  - the permission sets editor.
+- **Setup tab:** the agent's number settings (earlier messages per chat, stuck detection times, approval timeout) and the model (agreed).
+- **The Main event list** also shows the agent's alerts, log entries and "would have run" calls, marked as the agent's. The full detail is in the transcript (agreed).
+- **Not signed in (agreed):** the mode switch shows "Agent: not signed in" with the one-time command to run in a terminal. Messages fall back to the policies until then.
+
+### Changing the mode while it runs (agreed)
+
+- **Permission set or Dry run:** takes effect at the next tool call; the runner checks the set on every call.
+- **Agent to Policies:** ends the running session. Messages it hadn't finished go to the policies, as on a failure. Its timers are cancelled and go on the handover list, as on a stop.
+- **Policies to Agent:** messages already waiting on a policy delay keep their alert. The agent starts with the next new message.
+
+### Approvals and questions
+
+- **Dashboard only (user).** Nothing goes to the phone, not even a plain "waiting for approval" notification (rejected for now). A request you don't see expires after its timeout and counts as denied.
+- **A pending request shows as a banner on every dashboard tab (agreed).**
+- **An approval shows (agreed):**
+  - the tool;
+  - its parameters as a readable list, not raw JSON;
+  - for a send or edit, the rendered message;
+  - for a reply, the message it replies to;
+  - time left before it expires.
+  
+  The buttons are Approve and Deny. Editing the parameters before approving is not in the first version.
+- **`ask_user` (agreed):** the question, its options as buttons, and a text box for any other answer.
+
+### Transcript
+
+- **One entry per work session (agreed),** chosen with a picker like the run picker. The live session follows itself. Kept 30 days, like the logs.
+- **Each entry shows (agreed):**
+  - what the runner sent: the new messages in full, with the instructions and memory collapsed;
+  - the agent's text;
+  - **its thinking, collapsed (user: "yea");**
+  - each tool call with its parameters and result, one line until opened;
+  - approvals and their answers;
+  - "would have run" calls in dry run.
+- **Live streaming (user),** if it isn't too complicated; otherwise polling with an interval set in the Setup tab.
+  - **Claude's assessment: it isn't complicated.** The runner (in the monitor process) appends events to the session's transcript file. The GUI process watches the file and streams new lines to the dashboard over a `fetch` response read as a stream; `EventSource` is out because it can't send the token header.
+
+### Timers and the handover list (agreed)
+
+- Timers are listed with a Cancel button (round 2). You can't add or edit timers yourself in the first version.
+- The handover list stays until you dismiss it or the next stop replaces it.
+
+### Instructions and memory editor
+
+- **Plain text boxes with Save,** like the policy editor (agreed).
+- **Saving overwrites, even if the agent changed memory since you opened it (user).** It's a deliberate risk for now; the user wants conflict handling in a later version.
+  - Rejected for now: refusing the save with "changed by the agent, reload".
+- **Your edits apply from the agent's next turn (agreed).**
+- **Each save is a git commit marked "edited by you" (agreed).**
+- **History (agreed):** a list of versions, each with its diff and a Restore button.
+- **Undoing a dry run's memory changes (agreed):** no separate button. Commits made during a dry run are marked "dry run" in the history, so undoing one is a Restore to the version before it.
+
+### Agent alerts on the phone
+
+- **Content (agreed):**
+  - the title is the agent's title, and the body its summary;
+  - the listed messages (author, chat, start of the text) show in the expanded notification and in Events.
+- **`alarm: true`** works as alerts do today: a silent notification, and the app plays the alarm per the app's alarm settings.
+- **`alarm: false` (user):** a notification that follows the phone's own notification settings, not app-specific ones. So a new notification channel with the system default notification sound: silent mode, Do Not Disturb and per-channel settings in Android's settings all apply as for any other app. Channels are immutable, so this is a new channel ID, not a change to `alerts2`.
+- **Tags (agreed):** alerts sent in dry run are tagged "dry run"; policy alerts sent because the agent failed are tagged "agent failed".
+- **The main screen shows the PC's mode, read only (agreed),** for example "Agent · Confirm with user · dry run".
+
+### Permission sets editor (agreed)
+
+- A grid: tools as rows, grouped (Teams writes, phone, extra tools); one column per set; each cell is Allow, Ask or Deny.
+- The always-allowed tools are listed below it, greyed out.
+- Sets can be added, renamed, duplicated and deleted. The starter sets are editable like any other. The set in use can't be deleted.
+- A tool added later shows as Deny in every set until changed.
+
+### Usage (agreed)
+
+- **On the Agent tab:** tokens per session and per day, and, if the SDK reports it, how much of the 5-hour and weekly limits is used.
+- **A hit limit** falls back to the policies (round 1).
+- **An optional cap,** off by default: "stop using the agent once the 5-hour window is X% used", leaving the rest for the user's own Claude use. Agent mode falls back to the policies until the window resets. Built only if the SDK reports usage.
+
+## Next
+
+The design rounds are done. The spike below comes before building.
 
 ## To verify in the spike
 
@@ -460,3 +542,4 @@ These came up while writing this doc and were settled before round 3:
   - server search;
   - attachments (OneDrive upload and sharing).
 - Whether Teams writes new messages to the cache before the chat is opened.
+- Whether the SDK reports usage against the 5-hour and weekly limits (for the usage display and the optional cap), and whether thinking appears in its event stream.
