@@ -17,6 +17,13 @@ class EventFeedTest {
         assertEquals("Alert", EventFeed.parse(line("alert_dispatch", "alertId=a1 titleLength=12"))!!.text)
     }
 
+    @Test fun theAgentsNotificationsReadAsNotifications() {
+        assertEquals("Notification: Agent: Lunch moved",
+            EventFeed.parse(line("alert_dispatch", "alertId=a2 alarmRequested=false alarmWillPlay=false title=Agent: Lunch moved"))!!.text)
+        assertEquals("Alert: Agent: Prod down",
+            EventFeed.parse(line("alert_dispatch", "alertId=a3 alarmRequested=true alarmWillPlay=true title=Agent: Prod down"))!!.text)
+    }
+
     @Test fun alarmsByOwner() {
         assertEquals("Alarm played", EventFeed.parse(line("alarm_started", "owner=alert alertId=a1 volume=1.0"))!!.text)
         assertEquals("Failure alarm played", EventFeed.parse(line("alarm_started", "owner=failure alertId= volume=1.0"))!!.text)

@@ -86,6 +86,13 @@
                 android:layout_marginTop="4dp" />
 
             <TextView
+                android:id="@+id/pc_mode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/last_alert"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

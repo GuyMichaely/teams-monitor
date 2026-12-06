@@ -262,6 +262,12 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<TextView>(R.id.server).text = "Server: ${prefs.serverUrl.removePrefix("https://").ifBlank { "(not set)" }}"
         findViewById<TextView>(R.id.last_sync).text = "Last sync with the PC: ${timestamp(prefs.lastControlSyncAtMs)}"
+        // The PC's mode (round 4: read only here; it's switched on the dashboard).
+        findViewById<TextView>(R.id.pc_mode).apply {
+            val mode = prefs.pcMode
+            visibility = if (mode.isBlank()) View.GONE else View.VISIBLE
+            text = "PC decides alerts with: $mode"
+        }
         findViewById<TextView>(R.id.last_alert).text =
             if (AlertState.lastAlertBody != null) {
                 "Last alert: ${AlertState.lastAlertTitle}\n${AlertState.lastAlertBody}\n${AlertState.lastAlertAt}"

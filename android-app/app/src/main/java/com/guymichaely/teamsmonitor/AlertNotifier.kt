@@ -24,6 +24,10 @@ import java.util.concurrent.atomic.AtomicInteger
 object AlertNotifier {
 
     const val CHANNEL_ALERTS = "alerts2" // v2: silent channel; the app plays the alarm itself
+    // The agent's notifications without an alarm (user, round 4): the phone's default
+    // notification sound, so silent mode, Do Not Disturb and this channel's own settings in
+    // Android apply as for any app. Not alerts2, whose settings are immutable and silent.
+    const val CHANNEL_NOTIFY = "agent_notify1"
     const val CHANNEL_ALERTS_LEGACY = "alerts"
     const val CHANNEL_SERVICE = "service"
     const val SERVICE_NOTIFICATION_ID = 1
@@ -53,7 +57,14 @@ object AlertNotifier {
             NotificationManager.IMPORTANCE_LOW
         )
 
-        nm.createNotificationChannels(listOf(alerts, service))
+        // No setSound: the channel keeps the system's default notification sound.
+        val notify = NotificationChannel(
+            CHANNEL_NOTIFY,
+            context.getString(R.string.channel_notify),
+            NotificationManager.IMPORTANCE_HIGH
+        )
+
+        nm.createNotificationChannels(listOf(alerts, service, notify))
     }
 
     private var player: MediaPlayer? = null
@@ -169,21 +180,26 @@ object AlertNotifier {
         Handler(Looper.getMainLooper()).post { onPlaybackChanged?.invoke() }
     }
 
-    /** Applies the user's alert settings: notification on/off, alarm on/off + screen-on rule. */
-    fun alert(context: Context, title: String, body: String, alertId: String = "") {
+    /**
+     * Applies the user's alert settings: notification on/off, alarm on/off + screen-on rule.
+     * alarm false (the agent chose a notification) never plays the alarm and posts on the
+     * agent's notification channel instead.
+     */
+    fun alert(context: Context, title: String, body: String, alertId: String = "", alarm: Boolean = true) {
         val prefs = Prefs(context)
         val screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive == true
-        val alarmWillPlay = prefs.alarmEnabled && (prefs.alarmWhenScreenOn || !screenOn)
+        val alarmWillPlay = alarm && prefs.alarmEnabled && (prefs.alarmWhenScreenOn || !screenOn)
         AppLog.event(
             context,
             "alert_dispatch",
-            "alertId=$alertId titleLength=${title.length} bodyLength=${body.length} notifEnabled=${prefs.notifEnabled} alarmEnabled=${prefs.alarmEnabled} screenOn=$screenOn alarmWhenScreenOn=${prefs.alarmWhenScreenOn} alarmWillPlay=$alarmWillPlay " +
+            "alertId=$alertId titleLength=${title.length} bodyLength=${body.length} notifEnabled=${prefs.notifEnabled} alarmEnabled=${prefs.alarmEnabled} screenOn=$screenOn alarmWhenScreenOn=${prefs.alarmWhenScreenOn} alarmRequested=$alarm alarmWillPlay=$alarmWillPlay " +
                 // Last, so the Events list can read it: "author · chat", never message text.
                 "title=${title.replace('\n', ' ')}"
         )
-        if (prefs.notifEnabled) show(context, title, body, alertId)
+        if (prefs.notifEnabled) show(context, title, body, alertId, if (alarm) CHANNEL_ALERTS else CHANNEL_NOTIFY)
         else AppLog.event(context, "notification_suppressed", "alertId=$alertId reason=app_setting")
 
+        if (!alarm) return
         if (alarmWillPlay) {
             try {
                 playAlarm(
@@ -203,7 +219,7 @@ object AlertNotifier {
         }
     }
 
-    fun show(context: Context, title: String, body: String, alertId: String = "") {
+    fun show(context: Context, title: String, body: String, alertId: String = "", channel: String = CHANNEL_ALERTS) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -217,7 +233,7 @@ object AlertNotifier {
             return
         }
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm?.getNotificationChannel(CHANNEL_ALERTS)?.importance == NotificationManager.IMPORTANCE_NONE) {
+        if (nm?.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) {
             AppLog.event(context, "notification_suppressed", "alertId=$alertId reason=channel_disabled")
             return
         }
@@ -228,7 +244,7 @@ object AlertNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val n = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+        val n = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)

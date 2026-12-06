@@ -60,6 +60,34 @@ class AlertPayloadParserTest {
     }
 
     @Test
+    fun parsesTheAgentsAlertWithItsMessagesAndChoiceOfAlarm() {
+        val messages = """[{"author":"Dana Cohen","chat":"Ops","text":"Prod is down"},{"author":"Alex","chat":"Alex","text":"call me"}]"""
+        val fcm = AlertPayloadParser.fromFcm(mapOf(
+            "kind" to "alert", "source" to "agent", "chat" to "Prod down", "author" to "Agent", "text" to "fallback",
+            "title" to "Prod down", "summary" to "Dana says production is down", "alarm" to "false", "messages" to messages, "time" to "now"
+        ))
+        assertEquals(AlertPayload("Agent: Prod down", "Dana says production is down\nDana Cohen in Ops: Prod is down\nAlex: call me", "now", alarm = false), fcm)
+        val websocket = AlertPayloadParser.fromWebSocket(JSONObject()
+            .put("kind", "alert").put("source", "agent").put("title", "Prod down").put("summary", "Dana says production is down")
+            .put("alarm", "true").put("messages", "[]").put("tags", "dry run").put("time", "now"))
+        assertEquals(AlertPayload("Agent: Prod down · dry run", "Dana says production is down", "now", alarm = true), websocket)
+    }
+
+    @Test
+    fun tagsAPolicyAlertTheAgentCouldNotHandle() {
+        val payload = AlertPayloadParser.fromFcm(mapOf("kind" to "alert", "chat" to "Ops", "author" to "Ada", "text" to "Check this", "tags" to "agent failed"))
+        assertEquals(AlertPayload("Ada · Ops · agent failed", "Check this", "", alarm = true), payload)
+    }
+
+    @Test
+    fun describesThePcMode() {
+        assertEquals("", NotificationTransport.modeText(null))
+        assertEquals("Policies", NotificationTransport.modeText(JSONObject().put("mode", "policies")))
+        assertEquals("Agent · Confirm with user · dry run", NotificationTransport.modeText(
+            JSONObject().put("mode", "agent").put("permissionSet", "Confirm with user").put("dryRun", true)))
+    }
+
+    @Test
     fun rejectsMalformedTeamsAlertAndUnknownKinds() {
         assertNull(AlertPayloadParser.fromFcm(mapOf("kind" to "alert", "chat" to "Ops", "text" to "x")))
         assertNull(AlertPayloadParser.fromWebSocket(JSONObject().put("kind", "unexpected")))

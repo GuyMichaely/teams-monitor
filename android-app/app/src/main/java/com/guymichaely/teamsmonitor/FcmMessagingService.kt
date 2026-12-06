@@ -102,7 +102,7 @@ class FcmMessagingService : FirebaseMessagingService() {
         )
 
         AlertState.onAlert(this, payload.title, payload.body, payload.time)
-        AlertNotifier.alert(this, payload.title, payload.body, alertId)
+        AlertNotifier.alert(this, payload.title, payload.body, alertId, payload.alarm)
     }
 
     override fun onDeletedMessages() {

@@ -72,6 +72,11 @@ class Prefs(context: Context) {
         get() = sp.getLong(KEY_CONTROL_SYNC_AT, 0L)
         set(value) = sp.edit().putLong(KEY_CONTROL_SYNC_AT, value).apply()
 
+    /** The PC's mode as of the last sync, e.g. "Agent · Confirm with user · dry run"; blank if the PC doesn't say. */
+    var pcMode: String
+        get() = sp.getString("pc_mode", "") ?: ""
+        set(value) = sp.edit().putString("pc_mode", value).apply()
+
     /** Defaults are usable immediately; an invalid saved URL requires correction. */
     val configured: Boolean
         get() = serverUrl.isNotBlank()

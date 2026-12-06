@@ -67,6 +67,14 @@ object NotificationTransport {
             .build()
     }
 
+    /** "Agent · Confirm with user · dry run" or "Policies"; blank when the PC sends no mode. */
+    fun modeText(agent: JSONObject?): String {
+        if (agent == null) return ""
+        return if (agent.optString("mode") == "agent") {
+            listOfNotNull("Agent", agent.optString("permissionSet").takeIf { it.isNotBlank() }, if (agent.optBoolean("dryRun")) "dry run" else null).joinToString(" · ")
+        } else "Policies"
+    }
+
     private fun applyControlResponse(context: Context, state: JSONObject) {
         val prefs = Prefs(context)
         val primary = state.optString("primaryTransport", prefs.alertTransport)
@@ -83,6 +91,9 @@ object NotificationTransport {
                 else if (state.isNull("fallbackTransport")) "none"
                 else state.optString("fallbackTransport")
         )
+        // The main screen shows the PC's mode, read only (round 4). Prod's PC doesn't send it.
+        prefs.pcMode = modeText(state.optJSONObject("agent"))
+        AlertState.changed(context)
         // Apply after policy, which clears observations superseded by control pushes.
         prefs.deliveryStatusSnapshot = JSONObject()
             .put("primary", primary)

@@ -66,4 +66,5 @@
     <!-- Notification channels -->
     <string name="channel_alerts">Alerts</string>
     <string name="channel_service">Alert listener</string>
+    <string name="channel_notify">Agent notifications</string>
 </resources>

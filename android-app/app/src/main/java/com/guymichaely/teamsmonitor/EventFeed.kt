@@ -22,7 +22,11 @@ object EventFeed {
         fun field(name: String): String? = Regex("(?:^| )$name=(\\S+)").find(details)?.groupValues?.get(1)
         fun entry(kind: Kind, text: String) = Entry(at, kind, text)
         return when (parts[1]) {
-            "alert_dispatch" -> entry(Kind.ALERT, details.substringAfter(" title=", "").let { if (it.isBlank()) "Alert" else "Alert: $it" })
+            "alert_dispatch" -> {
+                // The agent's notification-only alerts read "Notification".
+                val word = if (field("alarmRequested") == "false") "Notification" else "Alert"
+                entry(Kind.ALERT, details.substringAfter(" title=", "").let { if (it.isBlank()) word else "$word: $it" })
+            }
             "notification_suppressed" -> entry(Kind.ALERT, "No notification: " + when (val reason = field("reason")) {
                 "app_setting" -> "notifications are off in TM"
                 "permission" -> "TM may not post notifications"

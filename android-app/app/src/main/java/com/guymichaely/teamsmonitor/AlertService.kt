@@ -257,7 +257,7 @@ class AlertService : Service() {
                 "alertId=$alertId transport=websocket titleLength=${payload.title.length} bodyLength=${payload.body.length} serverTime=${payload.time}"
             )
             AlertState.onAlert(this@AlertService, payload.title, payload.body, payload.time)
-            AlertNotifier.alert(this@AlertService, payload.title, payload.body, alertId)
+            AlertNotifier.alert(this@AlertService, payload.title, payload.body, alertId, payload.alarm)
         }
 
         /** The current socket died: forget it, then schedule a reconnect. */
