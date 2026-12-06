@@ -14,12 +14,12 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './local-paths.mjs';
-import { DEFAULT_PORT } from './teams.mjs';
+import { teamsPort } from './teams-browser.mjs';
 
 export const TOKENS_FILE = join(DATA_DIR, 'teams-tokens.json');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// Teams' own host: the desktop app and the web use teams.microsoft.com; teams.cloud.microsoft is its newer web address.
+// Teams' own host: teams.cloud.microsoft on the web, and its older address teams.microsoft.com.
 const TEAMS_HOST = /^teams\.(microsoft\.com|cloud\.microsoft)$/;
 const isTeamsUrl = url => { try { return TEAMS_HOST.test(new URL(url).host); } catch { return false; } };
 
@@ -50,7 +50,7 @@ export function jwtClaims(token) {
 const KEEP_HEADER = /^(x-ms-|behavioroverride$|clientinfo$|x-client-)/i;
 const SKIP_HEADER = /^(x-ms-request-id|x-ms-session-id|x-ms-correlation-id|x-ms-request-priority)$/i;
 
-export function createTeamsAuth({ port = DEFAULT_PORT, file = TOKENS_FILE, log = () => {} } = {}) {
+export function createTeamsAuth({ port = teamsPort(), file = TOKENS_FILE, log = () => {} } = {}) {
   let tokens = {};
   try { tokens = JSON.parse(readFileSync(file, 'utf8')) || {}; } catch { tokens = {}; }
   const attached = new Map(); // targetId -> socket
@@ -130,7 +130,7 @@ export function createTeamsAuth({ port = DEFAULT_PORT, file = TOKENS_FILE, log =
   async function scan() {
     let targets;
     try {
-      const response = await fetch(`http://localhost:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
       targets = await response.json();
     } catch { return; }
     const live = new Set();
@@ -195,7 +195,7 @@ export function createTeamsAuth({ port = DEFAULT_PORT, file = TOKENS_FILE, log =
     async refresh(service = 'chatsvc', { timeoutMs = 90_000 } = {}) {
       const started = Date.now();
       let targets = [];
-      try { targets = await (await fetch(`http://localhost:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json(); } catch {}
+      try { targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json(); } catch {}
       const page = targets.find(target => target.type === 'page' && isTeamsUrl(target.url) && /\/v2\//.test(target.url))
         || targets.find(target => target.type === 'page' && isTeamsUrl(target.url));
       if (!page) throw new Error('Teams is not reachable on its debug port');

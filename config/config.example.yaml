@@ -4,6 +4,9 @@ gui:
   port: 8090
   host: 127.0.0.1
   authTokenEnv: GUI_TOKEN
+teams:
+  # Debug port of the monitor's own Teams window (Teams on the web in Chrome, profile in data/teams-browser).
+  debugPort: 9240
 alerts:
   # Preferred phone transport (fcm or websocket); the other one is tried if it fails.
   transport: fcm

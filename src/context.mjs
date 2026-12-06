@@ -18,6 +18,8 @@ function validate(config) {
   if (names !== undefined && (!Array.isArray(names) || !names.every(name => typeof name === 'string')))
     throw new Error('alerts.mentionNames must be a list of names');
   if (config.alerts?.policies !== undefined) validatePolicies(config.alerts.policies);
+  const port = config.teams?.debugPort;
+  if (port !== undefined && !(Number.isInteger(port) && port > 1024 && port < 65536)) throw new Error('teams.debugPort must be a port number above 1024');
   validateAgent(config.agent);
 }
 

@@ -128,9 +128,9 @@ android-app/                         Android companion; this branch publishes it
 - Delivery: one attempt on the preferred transport, then one on the other. No retries, backoff or saved failover state. With FCM preferred, the phone keeps its WebSocket closed, so the WebSocket backup only helps if the phone happens to be connected.
 - Monitor down: if the monitor crashes or stops polling (not a deliberate stop) for `alerts.monitorDownMinutes` (dashboard Setup tab, default 5), the dashboard process sends the phone a `monitor_down` event, and `monitor_recovered` when it runs again. The phone alarms per its failure settings. A PC that is off or offline sends nothing.
 
-## Teams CDP setup
+## The monitor's Teams window
 
-The monitor restarts Teams with the WebView2 remote-debugging argument if it isn't reachable on port 9222. Manual launch: `.\scripts\launch-teams.ps1`. Verify: `Invoke-RestMethod http://localhost:9222/json/version`.
+The monitor uses its own Teams: Teams on the web in a Chrome window with its own profile (`data/teams-browser`) and debug port (`teams.debugPort` in the config, default 9240). It starts the window when it isn't running, and the window stays open when the monitor stops. Your Teams desktop app is never touched, so you keep using it normally. Sign in once in that window; the sign-in persists in its profile. Its sound is muted, and Chrome's policy here blocks its notifications, so calls and messages ring only in your own Teams. Read state is shared by all your Teams clients: a chat the monitor reads shows as read in the desktop app too. Verify: `Invoke-RestMethod http://127.0.0.1:9240/json/version`.
 
 ## Android app
 

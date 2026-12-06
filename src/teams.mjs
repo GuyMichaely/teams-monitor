@@ -1,16 +1,9 @@
-// Core library: automate Microsoft Teams (new WebView2 client) over the Chrome DevTools Protocol.
-//
-// If Teams isn't running with a remote debugging port, getChatSession() restarts it
-// automatically: kills any existing instance, then launches via the app execution
-// alias with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS scoped to that process.
+// Core library: automate Microsoft Teams on the web, in the monitor's own Chrome window
+// (src/teams-browser.mjs), over the Chrome DevTools Protocol. getChatSession() starts
+// the window when it isn't running.
 
-import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { launchBrowser, openTeamsTab, teamsPort } from './teams-browser.mjs';
 
-// TEAMS_CDP_PORT points the monitor at an isolated test browser (scripts/test-tenant-browser.ps1)
-// instead of the Teams desktop app. Then the desktop app is never killed or launched.
-export const TEST_BROWSER_PORT = Number(process.env.TEAMS_CDP_PORT) || null;
-export const DEFAULT_PORT = TEST_BROWSER_PORT || 9222;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Open a CDP websocket to a specific target and return a small send() helper. */
@@ -45,83 +38,41 @@ function connect(wsUrl) {
   return { send, ready, close: () => ws.close() };
 }
 
-const isTeamsPage = (t) => t.type === "page" && /^https:\/\/teams\.(microsoft\.com|cloud\.microsoft)\//.test(t.url);
+// Teams on the web; it may still redirect through its older address.
+const isTeamsPage = (t) => t.type === "page" && /^https:\/\/teams\.(cloud\.microsoft|microsoft\.com)\//.test(t.url);
+const isSignInPage = (t) => t.type === "page" && /^https:\/\/login\.(microsoftonline\.com|live\.com)\//.test(t.url);
 
 /** Fetch the CDP target list, or null if the debug port isn't reachable. */
 async function listTargets(port) {
   try {
-    const r = await fetch(`http://localhost:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
+    const r = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
     return r.ok ? await r.json() : null;
   } catch {
     return null;
   }
 }
 
-/** Run a command, resolving with stdout. Never rejects — a missing process is fine. */
-function sh(cmd, args) {
-  return new Promise((resolve) => {
-    let out = "";
-    const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-    p.stdout.on("data", (d) => (out += d));
-    p.on("close", () => resolve(out));
-    p.on("error", () => resolve(""));
-  });
-}
-
-/** Force-quit Teams (all instances) and wait until the processes are gone. */
-async function killTeams() {
-  await sh("taskkill", ["/F", "/IM", "ms-teams.exe"]);
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    const out = await sh("tasklist", ["/FI", "IMAGENAME eq ms-teams.exe", "/NH"]);
-    if (!/ms-teams\.exe/i.test(out)) return;
-    await sleep(500);
-  }
-}
-
 /**
- * Launch Teams with the debug port, detached, via its app execution alias.
- * The alias is a reparse point that fs.existsSync can't see, so launch failure
- * is reported via the spawn 'error' event instead.
+ * Make sure the monitor's Teams window is open with Teams in it: start the window,
+ * or open a Teams tab in it, and wait up to 2 minutes for Teams to load.
  */
-function launchTeams(port) {
-  const alias = join(process.env.LOCALAPPDATA, "Microsoft", "WindowsApps", "ms-teams.exe");
-  spawn(alias, [], {
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
-  })
-    .on("error", (e) => console.error(`Failed to launch Teams via ${alias}: ${e.message}`))
-    .unref();
-}
-
-/**
- * Make sure Teams is running with the CDP debug port exposed. If it isn't —
- * not running, or running without the debug flag — restart it (killing the
- * existing instance if necessary) and wait for the app window to come up.
- */
-export async function ensureTeams(port = DEFAULT_PORT) {
-  if ((await listTargets(port))?.some(isTeamsPage)) return;
-  if (TEST_BROWSER_PORT || port !== 9222) {
-    throw new Error(`No Teams page in the test browser on port ${port}. Start it with scripts/test-tenant-browser.ps1.`);
-  }
-  if (process.platform !== "win32") {
-    throw new Error("Teams auto-relaunch is only implemented on Windows.");
-  }
-
-  console.error("⏳ Teams is not running with the debug port — restarting it...");
-  await killTeams();
-  launchTeams(port);
-
+export async function ensureTeams(port = teamsPort()) {
+  let targets = await listTargets(port);
+  if (targets?.some(isTeamsPage)) return;
+  if (!targets) launchBrowser(port);
+  else if (!targets.some(isSignInPage)) await openTeamsTab(port);
+  // Loading passes through the sign-in page briefly; one that stays needs the user.
+  const signIn = () => new Error("Teams needs you to sign in: use the monitor's Teams window (Chrome) on this PC.");
   const deadline = Date.now() + 120_000;
+  let signInSince = null;
   while (Date.now() < deadline) {
     await sleep(2000);
-    if ((await listTargets(port))?.some(isTeamsPage)) {
-      console.error("✔  Teams is up with the debug port.");
-      return;
-    }
+    targets = await listTargets(port);
+    if (targets?.some(isTeamsPage)) return;
+    signInSince = targets?.some(isSignInPage) ? signInSince ?? Date.now() : null;
+    if (signInSince && Date.now() - signInSince > 30_000) throw signIn();
   }
-  throw new Error(`Teams did not come up on debug port ${port} within 2 minutes.`);
+  throw new Error(`Teams did not open in the monitor's window (debug port ${port}) within 2 minutes.`);
 }
 
 /**
@@ -130,7 +81,7 @@ export async function ensureTeams(port = DEFAULT_PORT) {
  * reachable. readOpenChat still needs a chat to be open — readChat()
  * opens one itself.
  */
-export async function getChatSession(port = DEFAULT_PORT) {
+export async function getChatSession(port = teamsPort()) {
   if (!(await listTargets(port))?.some(isTeamsPage)) {
     await ensureTeams(port);
   }
@@ -341,7 +292,7 @@ export async function readOpenChat(session, limit = 15) {
   return await evalOnPage(session, `(${reader})(document, ${JSON.stringify(limit)})`);
 }
 
-export async function readMessages(limit = 15, port = DEFAULT_PORT) {
+export async function readMessages(limit = 15, port = teamsPort()) {
   const session = await getChatSession(port);
   try {
     return await readOpenChat(session, limit);

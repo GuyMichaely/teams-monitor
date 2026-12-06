@@ -4,7 +4,7 @@
 // read from its client code where they couldn't be recorded safely (new chats,
 // members, renaming).
 //
-//   chat service  https://teams.microsoft.com/api/chatsvc/<region>/v1/...
+//   chat service  https://teams.cloud.microsoft/api/chatsvc/<region>/v1/...
 //   search        https://substrate.office.com/searchservice/api/v2/query
 //   files         Microsoft Graph with Teams' own token (OneDrive "Microsoft Teams Chat Files")
 

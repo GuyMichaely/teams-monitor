@@ -1,15 +1,15 @@
-# Open an isolated Chrome for the test tenant: its own profile folder under
-# test-home/browsers/<Name> and its own debug port, so it shares no sign-in,
-# cookies or process with your Chrome or with the Teams desktop app.
+# Open Teams on the web for one of the test tenant's other people (alice, bob) in its own
+# Chrome profile under test-home/browsers/<Name> and its own debug port, so
+# scripts/test-tenant-as.mjs can act as them. The monitored user's window is the monitor's
+# own (test-home/data/teams-browser), started by the monitor itself.
 #
-# Usage:  ./scripts/test-tenant-browser.ps1 -Name monitor -Port 9230 [-Url https://teams.microsoft.com]
+# Usage:  ./scripts/test-tenant-browser.ps1 -Name alice -Port 9231
 param(
     [Parameter(Mandatory = $true)][string]$Name,
     [Parameter(Mandatory = $true)][int]$Port,
-    [string]$Url = 'https://teams.microsoft.com/v2/'
+    [string]$Url = 'https://teams.cloud.microsoft/'
 )
 $ErrorActionPreference = 'Stop'
-if ($Port -eq 9222) { throw 'Port 9222 belongs to the Teams desktop app.' }
 
 $root = Join-Path (Split-Path $PSScriptRoot -Parent) 'test-home'
 $profileDir = Join-Path $root "browsers\$Name"
@@ -26,7 +26,7 @@ Start-Process $chrome -ArgumentList @(
     "--user-data-dir=`"$profileDir`"",
     "--remote-debugging-port=$Port",
     '--remote-allow-origins=http://127.0.0.1',
-    '--no-first-run', '--no-default-browser-check',
+    '--no-first-run', '--no-default-browser-check', '--mute-audio',
     $Url
 )
 Write-Host "Started test browser '$Name' on port $Port ($profileDir)."
