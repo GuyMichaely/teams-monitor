@@ -4,6 +4,8 @@
 
 const CANCELLED = 'Monitor stopped before the alert was due';
 const CANCELLED_AGENT = 'The monitor stopped: you have taken over';
+// A chat whose read failed is retried on this many polls in all (about 10 minutes at the default interval).
+const READ_ATTEMPTS = 40;
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -97,15 +99,28 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
   rememberChats(unread);
   const meId = readChatList()?.me || null; // my Teams user ID, for mentions(me)
   const forAgent = [];
-  for (const chat of unread) {
+  // Opening a chat can mark it read even when reading it then fails, so a failed chat
+  // is read again on the next polls whether or not it still shows as unread.
+  const retries = state.readRetries ||= {};
+  const retryKey = chat => chat.threadId || chat.name;
+  const chats = [...unread];
+  for (const retry of Object.values(retries)) {
+    if (!chats.some(chat => retryKey(chat) === retryKey(retry))) chats.push({ name: retry.name, threadId: retry.threadId || null });
+  }
+  for (const chat of chats) {
     try { if (agent?.skipUnread && await agent.skipUnread(chat)) continue; } catch { /* check failed: read it as usual */ }
     let messages;
     try { ({ messages } = await io.read(chat.name, chat.threadId)); }
     catch (error) {
       poll.state.errors++;
-      logEvent({ kind: 'error', chat: chat.name, error: `Could not read chat: ${errorText(error)}` });
+      const retry = retries[retryKey(chat)] ||= { name: chat.name, threadId: chat.threadId || null, attempts: 0 };
+      retry.attempts++;
+      const giveUp = retry.attempts >= READ_ATTEMPTS;
+      if (giveUp) delete retries[retryKey(chat)];
+      logEvent({ kind: 'error', chat: chat.name, error: `Could not read chat: ${errorText(error)}${giveUp ? ` (gave up after ${READ_ATTEMPTS} attempts)` : ''}` });
       continue;
     }
+    delete retries[retryKey(chat)];
     if (!Array.isArray(messages)) messages = [];
     const valid = messages.filter(message => message && typeof message.text === 'string' && typeof message.author === 'string');
     for (const message of [...valid].sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0))) {

@@ -207,8 +207,9 @@ export async function readChat(name, limit = 20, port, threadId = null) {
     }
     if (!opened) throw new Error(`Chat not found in rail: "${name}"`);
     // Wait until the message pane reflects the newly opened chat.
+    // A fresh Teams window can take several seconds to render its first chat.
     let confirmed = false;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 25; i++) {
       const ready = await evalOnPage(
         session,
         `!!document.querySelector('[data-tid="message-pane-list-viewport"]') && (document.querySelector('[data-tid="chat-title"]')?.innerText || '').replace(/\\s+/g,' ').trim().toLowerCase() === ${JSON.stringify(name.replace(/\s+/g, ' ').trim().toLowerCase())}`

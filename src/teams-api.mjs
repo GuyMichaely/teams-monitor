@@ -15,7 +15,7 @@ export class TeamsApiError extends Error {
 }
 
 const enc = encodeURIComponent;
-const TEAMS_HOST = /^https:\/\/([a-z0-9-]+\.)*teams\.microsoft\.com\//i;
+const TEAMS_HOST = /^https:\/\/([a-z0-9-]+\.)*teams\.(microsoft\.com|cloud\.microsoft)\//i;
 
 export function createTeamsApi({ auth, lock = work => work(), timeoutMs = 30_000 }) {
   // A missing or expired token reloads Teams under the Teams lock, so no poll is mid-way.

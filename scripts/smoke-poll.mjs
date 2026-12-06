@@ -4,7 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from '../src/local-paths.mjs';
 import { pollOnce, run } from '../src/orchestrator.mjs';
-import { loadState, readEvents } from '../src/state.mjs';
+import { loadState, readEvents, saveState } from '../src/state.mjs';
 import { createPoll, readPoll } from '../src/poll-status.mjs';
 import { cancelOrphanedAlerts, cancelPendingAlerts, PENDING_ALERTS_FILE } from '../src/delayed-alerts.mjs';
 import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from '../src/chat-list.mjs';
@@ -80,6 +80,20 @@ const flakyPoll = createPoll(1000);
 await pollOnce({ config, state: await loadState(), startedAt, io: flaky, deliver, poll: flakyPoll });
 assert(readEvents().some(e => e.kind === 'error' && /read-not-confirmed/.test(e.error)));
 
+// A chat whose read failed is read again on the next poll even once it no longer shows as
+// unread (opening it can mark it read), and the retry ends once it has been read.
+const retryChats = { 'Sam Lee': { threadId: '19:s_t@unq.gbl.spaces', fail: true, messages: [{ id: 's1', author: 'Sam Lee', time: at(0), text: 'retry me' }] } };
+let showUnread = true;
+const retryIo = { ...fakeTeams(retryChats).io, unread: async () => showUnread ? [{ name: 'Sam Lee', threadId: '19:s_t@unq.gbl.spaces' }] : [] };
+const retryState = { chats: {} };
+await pollOnce({ config, state: retryState, startedAt, io: retryIo, deliver, poll: createPoll(1000) });
+assert.equal(retryState.readRetries['19:s_t@unq.gbl.spaces'].attempts, 1);
+showUnread = false;
+retryChats['Sam Lee'].fail = false;
+await pollOnce({ config, state: retryState, startedAt, io: retryIo, deliver, poll: createPoll(1000) });
+assert.equal(delivered.at(-1).text, 'retry me');
+assert.deepEqual(retryState.readRetries, {});
+
 // The run loop: heartbeat, repeated Teams outage logged once, recovery, STOP file.
 let calls = 0;
 const outage = { ...io, unread: async () => { calls++; if (calls <= 3) throw Error('Teams is not running'); return []; } };
@@ -128,6 +142,9 @@ assert.deepEqual(byId['@Guy (the other one) look'], ['My name']);
 assert.deepEqual(delivered.map(a => a.text), ['@GM look', '@Guy (the other one) look']);
 
 // Cancelling a reload (the dashboard deletes the request) stops the load and keeps the old list.
+const cleared = await loadState();
+delete cleared.readRetries; // "Broken" above still fails; its retries are not this test's business
+await saveState(cleared);
 const listBefore = JSON.stringify(readChatList());
 requestChatList();
 let sawCancel = false;
@@ -178,4 +195,4 @@ assert.equal(cancelOrphanedAlerts('Monitor stopped before the alert was due'), 1
 assert.equal(readEvents().find(e => e.kind === 'alert_cancelled').text, 'left behind');
 assert.equal(delivered.length, 1);
 
-console.log('Poll loop: DM/mention alerts, self/backlog skipping, dedupe across reloads, error logging, mark-read, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');
+console.log('Poll loop: DM/mention alerts, self/backlog skipping, dedupe across reloads, error logging, read retries, mark-read, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');

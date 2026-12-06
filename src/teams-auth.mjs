@@ -91,22 +91,35 @@ export function createTeamsAuth({ port = DEFAULT_PORT, file = TOKENS_FILE, log =
     let ws;
     try { ws = new WebSocket(target.webSocketDebuggerUrl); } catch { return; }
     attached.set(target.id, ws);
-    const pending = new Map(); // requestId -> url
+    const pending = new Map(); // session + requestId -> url
+    let nextId = 0;
+    const send = (method, params = {}, sessionId) => {
+      try { ws.send(JSON.stringify({ id: ++nextId, method, params, ...(sessionId ? { sessionId } : {}) })); } catch {}
+    };
+    // Teams on the web calls its services from dedicated workers that /json/list doesn't
+    // offer usefully; auto-attaching through the page reaches them (and their own workers).
+    const autoAttach = sessionId => send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
     ws.addEventListener('open', () => {
-      try { ws.send(JSON.stringify({ id: 1, method: 'Network.enable', params: {} })); } catch {}
+      send('Network.enable');
+      if (target.type === 'page') autoAttach();
     });
     ws.addEventListener('message', event => {
       let message;
       try { message = JSON.parse(event.data); } catch { return; }
-      if (message.method === 'Network.requestWillBeSent') {
+      if (message.method === 'Target.attachedToTarget') {
+        const { sessionId } = message.params;
+        send('Network.enable', {}, sessionId);
+        autoAttach(sessionId);
+      } else if (message.method === 'Network.requestWillBeSent') {
         const { requestId, request } = message.params;
         if (!classifyRequest(request.url)) return;
         // Requests from workers carry their headers here; ExtraInfo may never come.
-        if (!observe(request.url, request.headers)) pending.set(requestId, request.url);
+        if (!observe(request.url, request.headers)) pending.set(`${message.sessionId || ''}/${requestId}`, request.url);
         if (pending.size > 500) pending.clear();
       } else if (message.method === 'Network.requestWillBeSentExtraInfo') {
-        const url = pending.get(message.params.requestId);
-        if (url) { pending.delete(message.params.requestId); observe(url, message.params.headers); }
+        const key = `${message.sessionId || ''}/${message.params.requestId}`;
+        const url = pending.get(key);
+        if (url) { pending.delete(key); observe(url, message.params.headers); }
       }
     });
     const drop = () => { if (attached.get(target.id) === ws) attached.delete(target.id); };

@@ -297,7 +297,11 @@ export function readOpenChatFromDocument(doc, limit = 15) {
       if (name) el.textContent = '@' + name;
     });
     const text = (clone.innerText || '').trim();
-    return { id, author, authorId: data?.fromUserId || null, time, text, mentions, reactions };
+    // Teams on the web shows the author and time outside the message element; its
+    // message object has both.
+    return { id, author: author || (typeof data?.imDisplayName === 'string' && data.imDisplayName.trim()) || null,
+      authorId: data?.fromUserId || null, time: time || (typeof data?.originalArrivalTime === 'string' && data.originalArrivalTime) || null,
+      text, mentions, reactions };
   });
 }
 
