@@ -1,12 +1,12 @@
 // Command-line entry point. See the usage text below.
 
-import { readMessages } from "./teams.mjs";
-import { getAllChats, getUnreadChats, readChat } from "./monitor.mjs";
+import { createTeamsIO, readTeamsCache } from "./monitor.mjs";
+import { monitorMessage } from "./teams-messages.mjs";
 import { run, hardStop } from "./orchestrator.mjs";
 import { loadConfig } from "./context.mjs";
 import { startGui } from "./gui-server.mjs";
 
-const [, , cmd, arg] = process.argv;
+const [, , cmd, arg, count] = process.argv;
 
 switch (cmd) {
   case "run":
@@ -22,30 +22,30 @@ switch (cmd) {
     await new Promise(() => {}); // serve until killed
     break;
   case "chats":
-    console.log((await getAllChats()).map(chat => chat.name).join("\n"));
-    break;
+    console.log((await readTeamsCache()).chats.map(chat => `${chat.name}\t${chat.threadId}`).join("\n"));
+    process.exit(0);
   case "unread": {
-    const unread = await getUnreadChats();
-    console.log(unread.length ? unread.map(chat => `${chat.name}\t${chat.threadId || "?"}`).join("\n") : "(none unread)");
-    break;
+    const io = createTeamsIO();
+    const unread = await io.unread(Date.now() - 7 * 86_400_000);
+    console.log(unread.length ? unread.map(chat => `${chat.name}\t${chat.threadId}`).join("\n") : "(no unread chats updated this week)");
+    process.exit(0);
   }
-  case "readchat":
-    if (!arg) { console.error('Usage: bun src/cli.mjs readchat "Chat Name"'); process.exit(1); }
-    console.log(JSON.stringify(await readChat(arg, 15), null, 2));
-    break;
-  case "read":
-    console.log(JSON.stringify(await readMessages(arg ? Number(arg) : 15), null, 2));
-    break;
+  case "readchat": {
+    if (!arg) { console.error('Usage: bun src/cli.mjs readchat "<chat ID>" [n]'); process.exit(1); }
+    const io = createTeamsIO();
+    const { messages } = await io.api.messagesPage(arg, { pageSize: Number(count) || 15 });
+    console.log(JSON.stringify(messages.reverse().map(monitorMessage).filter(Boolean), null, 2));
+    process.exit(0);
+  }
   default:
     console.error(
       "Usage:\n" +
-      "  bun src/cli.mjs run                start the monitor loop\n" +
-      "  bun src/cli.mjs stop               kill a running monitor (break glass)\n" +
-      "  bun src/cli.mjs gui                serve the dashboard and phone WebSocket\n" +
-      "  bun src/cli.mjs chats              list all chats\n" +
-      "  bun src/cli.mjs unread             list unread chats and their Teams IDs\n" +
-      '  bun src/cli.mjs readchat "Name"    open a chat and print its recent messages\n' +
-      "  bun src/cli.mjs read [n]           print the open chat's last n messages"
+      "  bun src/cli.mjs run                   start the monitor loop\n" +
+      "  bun src/cli.mjs stop                  kill a running monitor (break glass)\n" +
+      "  bun src/cli.mjs gui                   serve the dashboard and phone WebSocket\n" +
+      "  bun src/cli.mjs chats                 list chats from Teams' cache, with their IDs\n" +
+      "  bun src/cli.mjs unread                list unread chats updated this week\n" +
+      '  bun src/cli.mjs readchat "<ID>" [n]   print a chat\'s last n messages as the monitor reads them'
     );
     process.exit(1);
 }

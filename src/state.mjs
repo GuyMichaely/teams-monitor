@@ -1,22 +1,20 @@
-// Runtime state (which messages were already handled) and the event log the
+// Runtime state (how far each chat's messages were handled) and the event log the
 // dashboard shows. Both live in the gitignored data/ directory.
 
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { DATA_DIR } from "./local-paths.mjs";
 import { appendYamlLog, readYamlLogTail } from './yaml-log.mjs';
 
 export const STATE_FILE = join(DATA_DIR, "state.json");
 export const EVENTS_DIR = join(DATA_DIR, "events");
-const SEEN_PER_CHAT = 200;
 
 export async function loadState() {
   try {
     const state = JSON.parse(await readFile(STATE_FILE, "utf8"));
-    return state && typeof state.chats === 'object' ? state : { chats: {} };
-  } catch { return { chats: {} }; }
+    return state && typeof state === 'object' && !Array.isArray(state) ? state : {};
+  } catch { return {}; }
 }
 
 export async function saveState(state) {
@@ -24,21 +22,6 @@ export async function saveState(state) {
   const temporary = `${STATE_FILE}.${process.pid}.tmp`;
   await writeFile(temporary, JSON.stringify(state, null, 2));
   await rename(temporary, STATE_FILE);
-}
-
-// Teams' data-mid is stable across reads; content is the fallback identity.
-export const messageKey = message => message.id ||
-  createHash('sha256').update(JSON.stringify([message.time, message.author, message.text])).digest('hex').slice(0, 32);
-
-/** Record a message as handled. Returns false if it was already seen. */
-export function markSeen(state, chat, message) {
-  const entry = state.chats[chat] ||= { seen: [] };
-  entry.seen ||= [];
-  const key = messageKey(message);
-  if (entry.seen.includes(key)) return false;
-  entry.seen.push(key);
-  if (entry.seen.length > SEEN_PER_CHAT) entry.seen.splice(0, entry.seen.length - SEEN_PER_CHAT);
-  return true;
 }
 
 // The event log: one file per monitor run in data/events/, named by its start time

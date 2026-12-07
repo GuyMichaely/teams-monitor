@@ -1,6 +1,6 @@
 // The full Teams chat list, for picking chats in alert policies (data/chats.json):
-//   chats       Teams' chat list, in Teams' order
-//   otherChats  chats only Teams' local cache knows (hidden and meeting chats), newest first
+//   chats       Teams' chat list (one-on-one and group chats), in Teams' order: most recent first
+//   otherChats  meeting chats, newest first
 //   people      [{ id, name }]: Teams user IDs for mentions("Name"), DM contacts first
 //   me          my Teams user ID
 //
@@ -53,7 +53,7 @@ function peopleOf(chats, cached, me) {
 }
 
 /**
- * Replace the list with a full load from Teams: rows ([{ name, threadId }], in rail
+ * Replace the list with a full load from Teams: rows ([{ name, threadId }], in Teams'
  * order) and Teams' local cache ({ me, chats, people }, null if it couldn't be read,
  * keeping the previous one).
  */

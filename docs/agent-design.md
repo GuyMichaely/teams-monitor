@@ -160,7 +160,7 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
   - **Searchable:** messages carry `content` and Teams' own search keys.
   - **Unverified:** whether Teams writes a new message to the cache before the chat is opened. The monitor opens every unread chat, so the snapshot can't tell. Check it during implementation by reading the cache before the monitor opens a chat. New messages reach the agent from the poll, not the cache, so this only matters for history reads during a session.
 - **Chats only (user).** Meeting chats are chats.
-  - **Channels: later (user).** The cache has 18 channels, of which only 3 have posts; the newest was 3.5 days old. Reading and posting would be easy. Detecting new posts is the real work, because the monitor's Unread filter doesn't cover channels.
+  - **Channels: later (user).** The cache has 18 channels, of which only 3 have posts; the newest was 3.5 days old. Reading and posting would be easy. Detecting new posts is the real work, because the monitor doesn't watch channels.
   - **Calendar:** not in scope.
 - **Search (user):** search everything we have "in a robust way, probably as robust as our Teams search is good":
   - the cache, using Teams' search keys;
@@ -643,6 +643,14 @@ Agent mode ran in the test tenant with "Allow all", not dry run. Test instructio
 2. **Second session, after a monitor restart.** Bob asked again. The agent replied in the DM with a short note and the file attached, and Bob downloaded it.
 
 It also showed that the policies' chat reader glued a file card's name onto the message text. Files are now listed on their own lines (`Attachment: <name>`).
+
+### The monitor reads through the chat service (December 7, 2026)
+
+On the work account the monitor's window was minimized, and the click-based reader failed every poll: a minimized Chrome window doesn't render, so opening a chat did nothing. The user asked for the reading to go through Teams' internals instead, keeping the rule that a message read before the poll doesn't alert.
+
+The monitor now uses the agent's sign-in and web API for its own reads (`src/monitor.mjs`, `src/teams-messages.mjs`), so it starts `teams-auth` in policies mode too. Agent mode reuses that sign-in and API. Each poll lists the chats updated since the last poll and reads the messages past both my read state and the monitor's per-chat cursor. Nothing is marked read any more, so the agent's "marked unread" hand-off (`skipUnread`) was removed: the cursor already keeps a chat from being read twice. AGENTS.md (MVP state, Reading) has the details.
+
+Checked live in the test tenant with the monitored user's window minimized: a DM from Alice matched "Direct messages"; a message the monitored user read before the poll didn't alert; a group message mentioning Bob and the user matched three policies; the chats stayed unread; a sign-in refresh (page reload) worked minimized in about 3 seconds. On the work account the monitor ran minimized with 0.13-second polls and no errors.
 
 ## Still to verify
 

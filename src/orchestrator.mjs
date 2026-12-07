@@ -1,6 +1,6 @@
-// The monitor loop: find unread Teams chats, read them, alert on new messages
-// that match an alert policy (now or after its delay), mark the chats read, log
-// everything for the dashboard. One process, one step at a time.
+// The monitor loop: find Teams chats with unread messages, read the new ones, alert
+// on those that match an alert policy (now or after its delay), log everything for
+// the dashboard. Chats stay unread. One process, one step at a time.
 
 const CANCELLED = 'Monitor stopped before the alert was due';
 const CANCELLED_AGENT = 'The monitor stopped: you have taken over';
@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from './local-paths.mjs';
 import { loadConfig } from './context.mjs';
-import { loadState, saveState, markSeen, logEvent, logEventToLatest, startEventSession } from './state.mjs';
+import { loadState, saveState, logEvent, logEventToLatest, startEventSession } from './state.mjs';
 import { cancelAllRequests } from './agent/requests.mjs';
 import { cancelAllTimers } from './agent/timers.mjs';
 import { STATUS_FILE as AGENT_STATUS_FILE } from './agent/paths.mjs';
@@ -65,72 +65,64 @@ function markAgentStopped() {
   } catch { /* no status yet */ }
 }
 
-/** Real Teams access over CDP. Loaded lazily so tests can inject fakes. */
+/** Teams over its own web services (monitor.mjs). Loaded lazily so tests can inject fakes. */
 export async function teamsIO() {
-  const { getUnreadChats, readChat, markChatRead, getFullChatList, readTeamsCache } = await import('./monitor.mjs');
-  const { readReceipt } = await import('./teams-read-state.mjs');
-  return {
-    unread: () => getUnreadChats(),
-    read: (chat, threadId) => readChat(chat, 15, undefined, threadId),
-    markRead: (chat, messages, threadId) => markChatRead(chat, readReceipt(messages), undefined, undefined, threadId),
-    chatList: cancelled => getFullChatList(undefined, cancelled),
-    teamsCache: () => readTeamsCache(),
-  };
+  const { createTeamsIO } = await import('./monitor.mjs');
+  return createTeamsIO();
 }
 
-/** One Teams job at a time: polls, and the agent's sign-in refresh (a Teams reload). */
-export function createLock() {
-  let tail = Promise.resolve();
-  return { run(work) { const result = tail.then(work, work); tail = result.catch(() => {}); return result; } };
-}
+// How far back each poll asks Teams for updated chats, beyond the last poll's start:
+// clocks differ, and a message's arrival time is the server's.
+const OVERLAP_MS = 60_000;
 
 /**
- * One pass over the unread chats. Messages older than startedAt are recorded as
- * seen but never alert, so a restart does not replay the unread backlog.
+ * One pass over the chats with unread messages. Only messages past what I have read and
+ * past what the monitor already handled (state.cursors, per chat) are looked at; nothing
+ * is marked read. Messages older than startedAt are skipped but never alert, so a restart
+ * does not replay the unread backlog.
  *
  * In agent mode (agent given), new messages from other people go to the agent instead
- * of the policies: agent.enqueue(items) once per poll. agent.skipUnread(chat) says
- * whether a chat the agent marked unread still has nothing new (it is then left alone).
+ * of the policies: agent.enqueue(items) once per poll.
  */
 export async function pollOnce({ config, state, startedAt, io, deliver = sendAlert, poll, agent = null }) {
   const me = config.alerts?.mentionNames || [];
   const policies = policiesOf(config);
-  const unread = await io.unread();
-  rememberChats(unread);
-  const meId = readChatList()?.me || null; // my Teams user ID, for mentions(me)
-  const forAgent = [];
-  // Opening a chat can mark it read even when reading it then fails, so a failed chat
-  // is read again on the next polls whether or not it still shows as unread.
+  const started = Date.now(), startMs = Date.parse(startedAt);
+  const cursors = state.cursors ||= {};
+  // A chat that couldn't be read is tried again on the next polls, as long as Teams still lists it.
   const retries = state.readRetries ||= {};
-  const retryKey = chat => chat.threadId || chat.name;
-  const chats = [...unread];
-  for (const retry of Object.values(retries)) {
-    if (!chats.some(chat => retryKey(chat) === retryKey(retry))) chats.push({ name: retry.name, threadId: retry.threadId || null });
-  }
-  for (const chat of chats) {
-    try { if (agent?.skipUnread && await agent.skipUnread(chat)) continue; } catch { /* check failed: read it as usual */ }
+  const since = Math.max(startMs, Math.min(state.lastPollAt ?? startMs, ...Object.values(retries).map(retry => retry.latestId))) - OVERLAP_MS;
+  const unread = await io.unread(since);
+  rememberChats(unread);
+  const meId = io.me?.() || readChatList()?.me || null; // my Teams user ID, for mentions(me)
+  const forAgent = [];
+  for (const chat of unread) {
+    const after = Math.max(chat.readUpTo, cursors[chat.threadId] || 0);
+    if (chat.latestId <= after) continue;
     let messages;
-    try { ({ messages } = await io.read(chat.name, chat.threadId)); }
+    try { messages = await io.read(chat, after); }
     catch (error) {
       poll.state.errors++;
-      const retry = retries[retryKey(chat)] ||= { name: chat.name, threadId: chat.threadId || null, attempts: 0 };
+      const retry = retries[chat.threadId] ||= { name: chat.name, latestId: chat.latestId, attempts: 0, error: null };
       retry.attempts++;
       const giveUp = retry.attempts >= READ_ATTEMPTS;
-      if (giveUp) delete retries[retryKey(chat)];
-      logEvent({ kind: 'error', chat: chat.name, error: `Could not read chat: ${errorText(error)}${giveUp ? ` (gave up after ${READ_ATTEMPTS} attempts)` : ''}` });
+      // Logged when it starts failing (or fails differently) and when the monitor gives up, not every poll.
+      if (giveUp || retry.error !== errorText(error)) logEvent({ kind: 'error', chat: chat.name, error: `Could not read chat: ${errorText(error)}${giveUp ? ` (gave up after ${READ_ATTEMPTS} attempts)` : ''}` });
+      retry.error = errorText(error);
+      if (giveUp) { delete retries[chat.threadId]; cursors[chat.threadId] = chat.latestId; }
       continue;
     }
-    delete retries[retryKey(chat)];
-    if (!Array.isArray(messages)) messages = [];
-    const valid = messages.filter(message => message && typeof message.text === 'string' && typeof message.author === 'string');
-    for (const message of [...valid].sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0))) {
-      if (!markSeen(state, chat.name, message)) continue;
-      if (!(Date.parse(message.time) >= Date.parse(startedAt))) continue;
+    delete retries[chat.threadId];
+    const valid = (Array.isArray(messages) ? messages : []).filter(message => message && typeof message.text === 'string' && typeof message.author === 'string')
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    cursors[chat.threadId] = Math.max(chat.latestId, ...valid.map(message => Number(message.id) || 0));
+    for (const message of valid) {
+      if (!(Date.parse(message.time) >= startMs)) continue;
       poll.state.handled++;
       const facts = messageFacts({ chat: chat.name, threadId: chat.threadId, message, me, meId });
       const mine = facts.kind === 'self' || isSelf(message.author, me) || (meId && message.authorId === meId);
       // Agent mode: the agent decides, the policies are its fallback. My own messages never wake it.
-      if (agent && !mine && chat.threadId) {
+      if (agent && !mine) {
         forAgent.push({ chat: { id: chat.threadId, name: chat.name, kind: /meeting_/.test(chat.threadId) ? 'meeting' : facts.kind }, message, facts, at: Date.parse(message.time) || Date.now() });
         logEvent({ kind: 'message', chat: chat.name, chatKind: facts.kind, author: message.author, text: message.text.slice(0, 1000), time: message.time, policies: [], agent: true });
         continue;
@@ -155,50 +147,21 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
       }
       logEvent(event);
     }
-    // Opening a chat does not reliably mark it read; acknowledge only a fully captured tail.
-    if (valid.length && valid.length === messages.length) {
-      try {
-        const result = await io.markRead(chat.name, messages, chat.threadId);
-        if (!result?.verified && result?.state !== 'changed') {
-          poll.state.errors++;
-          logEvent({ kind: 'error', chat: chat.name, error: `Could not mark chat read (${result?.reason || result?.state || 'unconfirmed'})` });
-        }
-      } catch (error) {
-        poll.state.errors++;
-        logEvent({ kind: 'error', chat: chat.name, error: `Could not mark chat read: ${errorText(error)}` });
-      }
-    }
   }
+  state.lastPollAt = started;
   await saveState(state);
   if (agent && forAgent.length) agent.enqueue(forAgent);
 }
 
-/** Agent mode's parts: Teams' sign-in, its web API, the agent's Teams operations and the runner. */
-async function createAgent({ getConfig, lock, deliver, deliverAgent, agentUnread }) {
-  const [{ createRunner }, { createTeamsOps }, { createTeamsApi }, { createTeamsAuth }] = await Promise.all([
-    import('./agent/runner.mjs'), import('./agent/teams-ops.mjs'), import('./teams-api.mjs'), import('./teams-auth.mjs')]);
-  const auth = createTeamsAuth({ log: logEvent });
-  auth.start();
-  const api = createTeamsApi({ auth, lock: work => lock.run(work) });
-  const ops = createTeamsOps({ api, auth, myName: () => getConfig().alerts?.mentionNames?.[0] || null,
-    onMarkedUnread: (chatId, latestId) => agentUnread.set(chatId, latestId) });
+/** Agent mode's parts: the agent's Teams operations and the runner, on the monitor's Teams sign-in. */
+async function createAgent({ getConfig, io, deliver, deliverAgent }) {
+  const [{ createRunner }, { createTeamsOps }] = await Promise.all([import('./agent/runner.mjs'), import('./agent/teams-ops.mjs')]);
+  const ops = createTeamsOps({ api: io.api, auth: io.auth, myName: () => getConfig().alerts?.mentionNames?.[0] || null });
   const runner = createRunner({ getConfig, ops, log: logEvent, deliverAlert: deliver, deliverAgentAlert: deliverAgent,
     myName: () => getConfig().alerts?.mentionNames?.[0] || null });
   return {
-    runner, auth,
-    // A chat the agent marked unread stays unread until something new arrives in it.
-    async skipUnread(chat) {
-      const marked = agentUnread.get(chat.threadId);
-      if (!marked) return false;
-      const latest = (await ops.latest([chat.threadId]))[chat.threadId];
-      if (latest && String(latest.id) === marked) return true;
-      agentUnread.delete(chat.threadId);
-      return false;
-    },
-    async stop(reason, { deactivate = false } = {}) {
-      try { await (deactivate ? runner.deactivate(reason) : runner.stop(reason)); }
-      finally { auth.stop(); }
-    },
+    runner,
+    stop: (reason, { deactivate = false } = {}) => deactivate ? runner.deactivate(reason) : runner.stop(reason),
   };
 }
 
@@ -223,7 +186,6 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
   cancelOrphanedAlerts(CANCELLED); // a crash or kill left these behind
   logEvent({ kind: 'started', pid: process.pid });
   let lastError = null, chatListTried = false, agent = null, agentFailedAt = 0;
-  const lock = createLock(), agentUnread = new Map();
   try {
     while (!stopped()) {
       try { config = await configLoader(); } catch { /* keep the last valid config */ }
@@ -231,7 +193,7 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
       // The mode switch (round 4): the agent starts with the next poll and stops on a switch back.
       const agentMode = agentSettings(config).mode === 'agent';
       if (agentMode && !agent && Date.now() - agentFailedAt > 60_000) {
-        try { agent = await agentFactory({ getConfig: () => config, lock, deliver, deliverAgent, agentUnread }); logEvent({ kind: 'agent_mode', on: true }); }
+        try { agent = await agentFactory({ getConfig: () => config, io, deliver, deliverAgent }); logEvent({ kind: 'agent_mode', on: true }); }
         catch (error) { agentFailedAt = Date.now(); logEvent({ kind: 'error', error: `Agent mode could not start, so the policies handle messages: ${errorText(error)}` }); }
       } else if (!agentMode && agent) {
         const stopping = agent; agent = null;
@@ -240,8 +202,7 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
       }
       // Only a real polling pass refreshes the heartbeat.
       try { writeFileSync(HEARTBEAT_FILE, JSON.stringify({ ...owner, at: new Date().toISOString() }) + '\n'); } catch {}
-      // The dashboard's chat picker asks for the full list; load it once per run if missing.
-      // Polling waits meanwhile, so the two never toggle Teams' filters at the same time.
+      // The dashboard's chat picker asks for the full list (from Teams' cache); load it once per run if missing.
       if (io.chatList && !chatListTried && !readChatList()) requestChatList();
       if (io.chatList && chatListRequested()) {
         chatListTried = true;
@@ -264,8 +225,8 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
       let failure;
       try {
         await poll.update();
-        const agentPort = agent ? { enqueue: items => agent.runner.enqueue(items), skipUnread: chat => agent.skipUnread(chat) } : null;
-        await lock.run(() => pollOnce({ config, state, startedAt, io, deliver, poll, agent: agentPort }));
+        const agentPort = agent ? { enqueue: items => agent.runner.enqueue(items) } : null;
+        await pollOnce({ config, state, startedAt, io, deliver, poll, agent: agentPort });
         if (lastError) logEvent({ kind: 'recovered', message: 'Teams polling works again.' });
         lastError = null;
       } catch (error) {
@@ -286,6 +247,7 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
     // A deliberate stop: the user has taken over (waiting approvals and timers are cancelled).
     if (agent) await agent.stop(CANCELLED_AGENT).catch(error => logEvent({ kind: 'error', error: `Stopping the agent: ${errorText(error)}` }));
     await cancelPendingAlerts(CANCELLED);
+    io.stop?.();
     process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop);
     try { if (JSON.parse(readFileSync(HEARTBEAT_FILE, 'utf8')).runId === owner.runId) rmSync(HEARTBEAT_FILE, { force: true }); } catch {}
     logEvent({ kind: 'stopped', pid: process.pid });

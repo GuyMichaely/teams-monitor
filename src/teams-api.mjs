@@ -17,12 +17,14 @@ export class TeamsApiError extends Error {
 const enc = encodeURIComponent;
 const TEAMS_HOST = /^https:\/\/([a-z0-9-]+\.)*teams\.(microsoft\.com|cloud\.microsoft)\//i;
 
-export function createTeamsApi({ auth, lock = work => work(), timeoutMs = 30_000 }) {
-  // A missing or expired token reloads Teams under the Teams lock, so no poll is mid-way.
+export function createTeamsApi({ auth, timeoutMs = 30_000 }) {
+  // A missing or expired token reloads Teams; callers needing it meanwhile share that one reload.
+  const refreshing = new Map(); // service -> the reload waiting for its token
   async function tokenFor(service) {
     const record = auth.get(service);
     if (record) return record;
-    const fresh = await lock(() => auth.refresh(service));
+    if (!refreshing.has(service)) refreshing.set(service, auth.refresh(service).finally(() => refreshing.delete(service)));
+    const fresh = (await refreshing.get(service)) && auth.get(service, 60_000);
     if (!fresh) throw new TeamsApiError(`Teams' sign-in for ${service} isn't available right now (Teams didn't sign in again after a reload).`);
     return fresh;
   }
@@ -57,12 +59,37 @@ export function createTeamsApi({ auth, lock = work => work(), timeoutMs = 30_000
   return {
     request,
 
-    /** One page of a chat's messages, newest first, and the link to older ones. */
-    async messagesPage(chatId, { pageSize = 50, link = null } = {}) {
+    /**
+     * One page of a chat's messages, newest first, and the link to older ones. startTime
+     * (an arrival time in ms) leaves out older messages; it includes a message at that time.
+     */
+    async messagesPage(chatId, { pageSize = 50, link = null, startTime = 1 } = {}) {
       if (link && !TEAMS_HOST.test(link)) throw new TeamsApiError('unexpected paging link');
       const { value } = link ? await request('chatsvc', 'GET', link)
-        : await chat('GET', `${conv(chatId)}/messages?view=msnp24Equivalent&pageSize=${pageSize}&startTime=1`);
+        : await chat('GET', `${conv(chatId)}/messages?view=msnp24Equivalent&pageSize=${pageSize}&startTime=${Math.max(1, Math.floor(startTime))}`);
       return { messages: value?.messages || [], older: value?._metadata?.backwardLink || null };
+    },
+
+    /** A chat's messages that arrived after a message ID (IDs are arrival times in ms), oldest first. */
+    async messagesAfter(chatId, afterId, { max = 200 } = {}) {
+      const messages = [];
+      let link = null;
+      do {
+        const page = await this.messagesPage(chatId, { link, startTime: Number(afterId) + 1 });
+        messages.push(...page.messages.filter(m => Number(m.id) > Number(afterId)));
+        link = page.older;
+      } while (link && messages.length < max);
+      return messages.sort((a, b) => Number(a.id) - Number(b.id));
+    },
+
+    /**
+     * My chats updated since a time in ms (a new message, my read state, a rename), as
+     * Teams' chat list records them: { id, lastMessage, properties.consumptionhorizon, ... }.
+     * The monitor asks for the few since its last poll, not all of them (600 KB).
+     */
+    async conversations({ since = 1 } = {}) {
+      const { value } = await chat('GET', `/v1/users/ME/conversations?view=msnp24Equivalent&pageSize=500&startTime=${Math.max(1, Math.floor(since))}`);
+      return value?.conversations || [];
     },
 
     /** Post a message: { content (HTML), properties, from, displayName }. Returns the new message's ID. */

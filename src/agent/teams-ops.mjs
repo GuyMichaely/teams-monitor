@@ -23,7 +23,7 @@ export class OpError extends Error {}
  * ops for the agent. api: teams-api; auth: teams-auth (for my user ID); cache: the
  * cache query function (tests pass a fake); myName(): the user's Teams name if known.
  */
-export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_DIR, myName = () => null, onMarkedUnread = () => {} }) {
+export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_DIR, myName = () => null }) {
   let directoryCache = null;
 
   /** People (user ID -> Teams name) and chats, refreshed at most once a minute. */
@@ -327,7 +327,6 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
         await api.setConversationProperty(chat.id, 'consumptionHorizonBookmark', `0;${now};0`);
       } else {
         await api.setConversationProperty(chat.id, 'consumptionHorizonBookmark', `${latest.id};${now};${latest.clientMessageId || latest.id}`);
-        onMarkedUnread(chat.id, String(latest.id));
       }
       return { chat: { id: chat.id, name: chat.name }, read: !!read };
     },
@@ -361,7 +360,5 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
       return { chat: { id: chat.id, name }, renamed: true };
     },
 
-    /** The newest message of each chat (the monitor's "anything new since marked unread" check). */
-    latest: chats => cache('latest', { chats }),
   };
 }

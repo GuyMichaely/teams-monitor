@@ -94,7 +94,7 @@ export function htmlToText(html, mentionEntries = [], names = new Map()) {
       const label = labels.join(' ').replace(/^@\s*/, '').trim();
       if (!id) return '@' + label;
       const name = names.get(id) || label;
-      mentions.set(id, name);
+      if (!mentions.has(id)) mentions.set(id, name); // a later "@Bob" is still Snow, Bob (QA)
       return `\u0000${id}|${name}\u0001`; // placeholders survive tag stripping
     }).join(' ');
   });

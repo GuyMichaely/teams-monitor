@@ -94,13 +94,13 @@ bun run gui        # supervised dashboard + phone WebSocket hub
 bun run start      # monitor loop (or the dashboard's Start button)
 ```
 
-CLI helpers: `bun src/cli.mjs chats | unread | readchat "Name" | read [n] | stop`.
+CLI helpers: `bun src/cli.mjs chats | unread | readchat "<chat ID>" [n] | stop`.
 
 ## How it works
 
 ```text
 src/
-  orchestrator.mjs   Poll loop: unread chats → read → policies → alert (now or delayed) → mark read → log.
+  orchestrator.mjs   Poll loop: unread chats → new messages → policies → alert (now or delayed) → log.
   policies.mjs       Alert policies: validation, matching, chat ID bindings, defaults.
   policy-lang.mjs    The condition language (parser, evaluator, completion helpers); also served to the dashboard.
   delayed-alerts.mjs Alerts waiting for a policy's delay (data/pending-alerts.json for cancellation logs).
@@ -109,10 +109,12 @@ src/
   alerts.mjs         FCM + WebSocket delivery: preferred first, then the other, same alertId.
   gui-server.mjs     Dashboard, JSON API, phone WebSocket hub (/ws/alerts), tunnel control.
   dashboard.html     The dashboard page.
-  state.mjs          Seen-message state (data/state.json) and event log (data/events/, one file per monitor run, kept 30 days).
-  teams.mjs, monitor.mjs, teams-read-state.mjs   Teams CDP access.
+  state.mjs          Per-chat progress (data/state.json) and event log (data/events/, one file per monitor run, kept 30 days).
+  monitor.mjs        Unread chats and their messages from Teams' chat service; chat list and people from Teams' cache.
+  teams-messages.mjs Teams' chat records and messages as the policies see them (unread rule, mentions, files, cards).
+  teams.mjs          The monitor's Teams window over CDP (start it, run read-only code in its page).
   fcm-registration.mjs  Phone's Firebase Installation ID (data/fcm-registration.json).
-  teams-auth.mjs, teams-api.mjs  Teams' sign-in tokens (from its own requests) and its web services, for the agent.
+  teams-auth.mjs, teams-api.mjs  Teams' sign-in tokens (from its own requests) and its web services.
   agent/             Agent mode: runner.mjs (sessions, fallback, timers, stuck detection), harness-claude.mjs (the SDK),
                      tools.mjs (the agent's tools), teams-ops.mjs and teams-cache.mjs (Teams reads and writes), format.mjs
                      (message format and send checks), catalog.mjs (permission sets), home.mjs (instructions, memory, git),
@@ -122,15 +124,17 @@ scripts/windows/TeamsMonitorTray.cs  Native tray app.
 android-app/                         Android companion; this branch publishes it as the separate "TM MVP" app.
 ```
 
-- Only messages that arrive after the monitor starts can alert; the unread backlog at startup is marked seen, not replayed.
-- Each chat is explicitly marked read after its messages are captured (opening a chat does not reliably do this).
-- My own messages never alert, including in my self-chat. Teams doesn't mark a chat unread for my own messages, so the self-chat can't be used for testing: use **Send test alert** on the dashboard. When someone else's message makes a chat unread, the monitor reads its recent tail, which can include my messages, so they are excluded explicitly.
+- Each poll asks Teams' chat service for the chats updated since the last poll, and reads only messages I haven't read (in any Teams) and the monitor hasn't handled yet. A message I read before the poll never alerts. Nothing is clicked or marked read: chats stay unread for me.
+- Only one-on-one and group chats are watched, as Teams' chat list shows them; meeting chats, channels and the self-chat are not. Calls, recordings and member changes are not messages; a workflow or bot card is read as its text.
+- Only messages that arrive after the monitor starts can alert; the unread backlog at startup is skipped, not replayed.
+- My own messages never alert, including in my self-chat. Teams doesn't mark a chat unread for my own messages, so the self-chat can't be used for testing: use **Send test alert** on the dashboard.
+- A chat that can't be read (Teams refuses, for example a meeting chat I'm not on the roster of) is logged once and tried again on the next polls, for about 10 minutes.
 - Delivery: one attempt on the preferred transport, then one on the other. No retries, backoff or saved failover state. With FCM preferred, the phone keeps its WebSocket closed, so the WebSocket backup only helps if the phone happens to be connected.
 - Monitor down: if the monitor crashes or stops polling (not a deliberate stop) for `alerts.monitorDownMinutes` (dashboard Setup tab, default 5), the dashboard process sends the phone a `monitor_down` event, and `monitor_recovered` when it runs again. The phone alarms per its failure settings. A PC that is off or offline sends nothing.
 
 ## The monitor's Teams window
 
-The monitor uses its own Teams: Teams on the web in a Chrome window with its own profile (`data/teams-browser`) and debug port (`teams.debugPort` in the config, default 9240). It starts the window when it isn't running, and the window stays open when the monitor stops. Your Teams desktop app is never touched, so you keep using it normally. Sign in once in that window; the sign-in persists in its profile. Its sound is muted, and Chrome's policy here blocks its notifications, so calls and messages ring only in your own Teams. Read state is shared by all your Teams clients: a chat the monitor reads shows as read in the desktop app too. Verify: `Invoke-RestMethod http://127.0.0.1:9240/json/version`.
+The monitor uses its own Teams: Teams on the web in a Chrome window with its own profile (`data/teams-browser`) and debug port (`teams.debugPort` in the config, default 9240). It starts the window when it isn't running, and the window stays open when the monitor stops. Your Teams desktop app is never touched, so you keep using it normally. Sign in once in that window; the sign-in persists in its profile. Its sound is muted, and Chrome's policy here blocks its notifications, so calls and messages ring only in your own Teams. It can stay minimized: the monitor only takes its sign-in from it and reads Teams' cache in it, and never marks anything read. Verify: `Invoke-RestMethod http://127.0.0.1:9240/json/version`.
 
 ## Android app
 

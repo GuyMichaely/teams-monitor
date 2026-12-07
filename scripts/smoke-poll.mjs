@@ -4,22 +4,35 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from '../src/local-paths.mjs';
 import { pollOnce, run } from '../src/orchestrator.mjs';
-import { loadState, readEvents, saveState } from '../src/state.mjs';
+import { loadState, readEvents } from '../src/state.mjs';
 import { createPoll, readPoll } from '../src/poll-status.mjs';
 import { cancelOrphanedAlerts, cancelPendingAlerts, PENDING_ALERTS_FILE } from '../src/delayed-alerts.mjs';
 import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from '../src/chat-list.mjs';
 
 const config = { pollIntervalMs: 1000, alerts: { transport: 'fcm', mentionNames: ['Guy Michaely', 'Guy'] } };
-const startedAt = new Date(Date.now() - 60_000).toISOString();
+const startMs = Date.now() - 60_000, startedAt = new Date(startMs).toISOString();
+// Message IDs are arrival times in ms, as in Teams; each new message is a little later.
+let clock = startMs + 1000;
+const msg = (author, text, extra = {}) => { const t = clock += 1000; return { id: String(t), author, time: new Date(t).toISOString(), text, ...extra }; };
 const at = offsetMs => new Date(Date.now() + offsetMs).toISOString();
 const DM = '19:a_b@unq.gbl.spaces', GROUP = '19:x@thread.v2', ME = '8:orgid:me';
 
+// Teams' chat service, faked: a chat is unread while its newest message is past readUpTo.
 function fakeTeams(chats) {
-  const marked = [];
-  return { marked, io: {
-    unread: async () => Object.entries(chats).map(([name, chat]) => ({ name, threadId: chat.threadId })),
-    read: async name => { if (chats[name].fail) throw Error('CDP closed'); return { chat: name, messages: chats[name].messages }; },
-    markRead: async (name, messages) => { marked.push([name, messages.length]); return { verified: true, state: 'read' }; },
+  const reads = [], since = [];
+  return { reads, since, io: {
+    me: () => null,
+    unread: async from => {
+      since.push(from);
+      return Object.entries(chats).filter(([, chat]) => chat.messages.length)
+        .map(([name, chat]) => ({ name, threadId: chat.threadId, latestId: Math.max(...chat.messages.map(m => Number(m.id))), readUpTo: chat.readUpTo || 0 }))
+        .filter(chat => chat.latestId > chat.readUpTo);
+    },
+    read: async (chat, after) => {
+      reads.push([chat.name, after]);
+      if (chats[chat.name].fail) throw Error(chats[chat.name].fail);
+      return chats[chat.name].messages.filter(m => Number(m.id) > after);
+    },
   } };
 }
 const delivered = [];
@@ -29,26 +42,25 @@ const deliver = async (alert) => { delivered.push(alert); return alert.text.incl
 
 const chats = {
   'Alex Smith': { threadId: DM, messages: [
-    { id: 'old', author: 'Alex Smith', time: at(-120_000), text: 'from before startup' },
-    { id: 'a1', author: 'Alex Smith', time: at(-1000), text: 'quick question' },
-    { id: 'a2', author: 'Guy Michaely', time: at(-500), text: 'my own reply' },
+    { id: String(startMs - 120_000), author: 'Alex Smith', time: new Date(startMs - 120_000).toISOString(), text: 'from before startup' },
+    msg('Alex Smith', 'quick question'),
+    msg('Guy Michaely', 'my own reply'),
   ] },
   'Project X': { threadId: GROUP, messages: [
-    { id: 'p1', author: 'Dana', time: at(-900), text: 'standup moved' },
+    msg('Dana', 'standup moved'),
     // Before the chat list (and so my user ID) is known, my mention names match by exact label.
-    { id: 'p2', author: 'Dana', time: at(-800), text: '@Guy Michaely please fail review', mentions: [{ id: ME, name: 'Guy Michaely' }] },
+    msg('Dana', '@Guy Michaely please fail review', { mentions: [{ id: ME, name: 'Guy Michaely' }] }),
   ] },
-  Broken: { threadId: '19:broken@thread.v2', fail: true },
+  Broken: { threadId: '19:broken@thread.v2', fail: 'HTTP 403: not a member', messages: [msg('Sam', 'cannot read me')] },
 };
-const { io, marked } = fakeTeams(chats);
-const state = await loadState();
+const { io, reads, since } = fakeTeams(chats);
 const poll = createPoll(1000);
-await pollOnce({ config, state, startedAt, io, deliver, poll });
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll });
 
 assert.deepEqual(delivered.map(a => a.text), ['quick question', '@Guy Michaely please fail review']);
 assert.equal(poll.state.handled, 4, 'four post-startup messages examined');
 assert.equal(poll.state.errors, 2, 'failed delivery and unreadable chat both count');
-assert.deepEqual(marked, [['Alex Smith', 3], ['Project X', 2]], 'read chats are acknowledged; unreadable ones are not');
+assert.equal(since[0], startMs - 60_000, 'the first poll asks for chats updated since startup (with a minute of overlap)');
 
 const events = readEvents();
 const messages = events.filter(e => e.kind === 'message');
@@ -61,38 +73,50 @@ assert.equal(byText['my own reply'].alert, undefined);
 assert.deepEqual(byText['standup moved'].policies, []);
 assert.deepEqual(byText['@Guy Michaely please fail review'].policies, ['Mentions of me', 'My name']);
 assert.equal(byText['@Guy Michaely please fail review'].alert.delivered, null);
-assert(events.some(e => e.kind === 'error' && e.chat === 'Broken' && /CDP closed/.test(e.error)));
+assert(events.some(e => e.kind === 'error' && e.chat === 'Broken' && /not a member/.test(e.error)));
 assert(!messages.some(e => e.text === 'from before startup'), 'backlog from before startup is not replayed');
 
-// A second pass over the same tail does nothing new; state survives reloads.
-delivered.length = 0;
+// A second pass: the chats are still unread (nothing is marked read), but nothing new is
+// read again. The failing chat is retried; its error is logged once, not every poll.
+delivered.length = 0; reads.length = 0;
 await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 assert.equal(delivered.length, 0);
+assert.deepEqual(reads, [['Broken', 0]], 'only the failing chat is read again');
 assert.equal(readEvents().filter(e => e.kind === 'message').length, 4);
-chats['Project X'].messages.push({ id: 'p3', author: 'Dana', time: at(0), text: 'guy?' });
+assert.equal(readEvents().filter(e => e.kind === 'error' && e.chat === 'Broken').length, 1, 'a repeating read error is logged once');
+// The poll window reaches back to the failing chat's message, so it stays listed.
+assert.equal(since[1], Number(chats.Broken.messages[0].id) - 60_000);
+chats['Project X'].messages.push(msg('Dana', 'guy?'));
+reads.length = 0;
 await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 assert.deepEqual(delivered.map(a => a.text), ['guy?']);
+assert.deepEqual(reads.find(read => read[0] === 'Project X'), ['Project X', Number(chats['Project X'].messages.at(-2).id)], 'only messages after the last handled one are read');
 
-// Mark-read failure is logged, not fatal.
-const flaky = { ...io, markRead: async () => ({ verified: false, state: 'unread', reason: 'read-not-confirmed' }) };
-chats['Alex Smith'].messages.push({ id: 'a3', author: 'Alex Smith', time: at(0), text: 'again' });
-const flakyPoll = createPoll(1000);
-await pollOnce({ config, state: await loadState(), startedAt, io: flaky, deliver, poll: flakyPoll });
-assert(readEvents().some(e => e.kind === 'error' && /read-not-confirmed/.test(e.error)));
+// Read before the poll: a message I already read in Teams is left alone; a newer one isn't.
+delivered.length = 0;
+chats['Alex Smith'].messages.push(msg('Alex Smith', 'read it already'));
+chats['Alex Smith'].readUpTo = Number(chats['Alex Smith'].messages.at(-1).id);
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.equal(delivered.length, 0, 'read in Teams before the poll: no alert');
+chats['Alex Smith'].messages.push(msg('Alex Smith', 'one more'), msg('Alex Smith', 'and another'));
+chats['Alex Smith'].readUpTo = Number(chats['Alex Smith'].messages.at(-2).id); // read the first of the two
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.deepEqual(delivered.map(a => a.text), ['and another']);
+assert(!readEvents().some(e => e.kind === 'message' && e.text === 'read it already'));
 
-// A chat whose read failed is read again on the next poll even once it no longer shows as
-// unread (opening it can mark it read), and the retry ends once it has been read.
-const retryChats = { 'Sam Lee': { threadId: '19:s_t@unq.gbl.spaces', fail: true, messages: [{ id: 's1', author: 'Sam Lee', time: at(0), text: 'retry me' }] } };
-let showUnread = true;
-const retryIo = { ...fakeTeams(retryChats).io, unread: async () => showUnread ? [{ name: 'Sam Lee', threadId: '19:s_t@unq.gbl.spaces' }] : [] };
-const retryState = { chats: {} };
-await pollOnce({ config, state: retryState, startedAt, io: retryIo, deliver, poll: createPoll(1000) });
-assert.equal(retryState.readRetries['19:s_t@unq.gbl.spaces'].attempts, 1);
-showUnread = false;
-retryChats['Sam Lee'].fail = false;
-await pollOnce({ config, state: retryState, startedAt, io: retryIo, deliver, poll: createPoll(1000) });
-assert.equal(delivered.at(-1).text, 'retry me');
-assert.deepEqual(retryState.readRetries, {});
+// A chat that keeps failing is given up after 40 attempts in all: logged, and its messages skipped.
+while ((await loadState()).readRetries['19:broken@thread.v2'].attempts < 39) await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.ok((await loadState()).readRetries['19:broken@thread.v2'], 'still retrying after 39 attempts');
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.ok(readEvents()[0].kind === 'error' && /gave up after 40 attempts/.test(readEvents()[0].error), JSON.stringify(readEvents()[0]));
+reads.length = 0;
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.deepEqual(reads, [], 'given up: not read again until something new arrives');
+chats.Broken.fail = null;
+chats.Broken.messages.push(msg('Sam', 'readable again'));
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.deepEqual(reads, [['Broken', Number(chats.Broken.messages[0].id)]]);
+assert.ok(readEvents().some(e => e.kind === 'message' && e.text === 'readable again'));
 
 // The run loop: heartbeat, repeated Teams outage logged once, recovery, STOP file.
 let calls = 0;
@@ -133,8 +157,8 @@ assert.deepEqual(readChatList().chats.map(c => c.name), ['Alex Smith', 'Project 
 
 // With my user ID known, mentions(me) goes by ID: a shortened label is still me, another Guy is not.
 delivered.length = 0;
-chats['Project X'].messages.push({ id: 'p5', author: 'Dana', time: at(0), text: '@GM look', mentions: [{ id: ME, name: 'GM' }] },
-  { id: 'p6', author: 'Dana', time: at(0), text: '@Guy (the other one) look', mentions: [{ id: '8:orgid:other', name: 'Guy' }] });
+chats['Project X'].messages.push(msg('Dana', '@GM look', { mentions: [{ id: ME, name: 'GM' }] }),
+  msg('Dana', '@Guy (the other one) look', { mentions: [{ id: '8:orgid:other', name: 'Guy' }] }));
 await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 const byId = Object.fromEntries(readEvents().filter(e => e.kind === 'message').map(e => [e.text, e.policies]));
 assert.deepEqual(byId['@GM look'], ['Mentions of me']);
@@ -142,9 +166,6 @@ assert.deepEqual(byId['@Guy (the other one) look'], ['My name']);
 assert.deepEqual(delivered.map(a => a.text), ['@GM look', '@Guy (the other one) look']);
 
 // Cancelling a reload (the dashboard deletes the request) stops the load and keeps the old list.
-const cleared = await loadState();
-delete cleared.readRetries; // "Broken" above still fails; its retries are not this test's business
-await saveState(cleared);
 const listBefore = JSON.stringify(readChatList());
 requestChatList();
 let sawCancel = false;
@@ -167,7 +188,7 @@ const delayed = { ...config, alerts: { ...config.alerts, policies: [
   { id: 'much-later', name: 'Everything much later', delaySeconds: 600, when: 'true' },
 ] } };
 delivered.length = 0;
-chats['Project X'].messages.push({ id: 'p4', author: 'Dana', time: at(0), text: 'release notes are up' });
+chats['Project X'].messages.push(msg('Dana', 'release notes are up'));
 await pollOnce({ config: delayed, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 const waiting = readEvents().find(e => e.kind === 'message' && e.text === 'release notes are up');
 assert.deepEqual(waiting.policies, ['Project X later', 'Everything much later']);
@@ -182,7 +203,7 @@ assert.equal(sent.alert.delivered, 'fcm');
 assert.deepEqual(sent.policies, ['Project X later', 'Everything much later']);
 
 // Stopping the monitor cancels alerts that aren't due yet, and logs each one.
-chats['Alex Smith'].messages.push({ id: 'a4', author: 'Alex Smith', time: at(0), text: 'whenever you get a chance' });
+chats['Alex Smith'].messages.push(msg('Alex Smith', 'whenever you get a chance'));
 await pollOnce({ config: delayed, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 assert.equal(await cancelPendingAlerts('Monitor stopped before the alert was due'), 1);
 const cancelled = readEvents().find(e => e.kind === 'alert_cancelled');
@@ -195,4 +216,4 @@ assert.equal(cancelOrphanedAlerts('Monitor stopped before the alert was due'), 1
 assert.equal(readEvents().find(e => e.kind === 'alert_cancelled').text, 'left behind');
 assert.equal(delivered.length, 1);
 
-console.log('Poll loop: DM/mention alerts, self/backlog skipping, dedupe across reloads, error logging, read retries, mark-read, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');
+console.log('Poll loop: DM/mention alerts, self/backlog skipping, per-chat cursors across reloads, read-before-poll, read errors logged once, retries and giving up, the poll window, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');
