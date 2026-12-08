@@ -817,8 +817,8 @@ async function loadPolicies() {
   } catch (error) { $("policies").replaceChildren(el("li", { class: "empty" }, "Could not load policies: " + error.message)); }
 }
 
-const KIND_LABELS = { dm: "DM", group: "Group chat" };
-const chatKindLabel = chat => chat.id?.includes("meeting_") ? "Meeting chat" : KIND_LABELS[chat.kind] || "";
+const KIND_LABELS = { dm: "DM", group: "Group chat", meeting: "Meeting chat", channel: "Channel" };
+const chatKindLabel = chat => KIND_LABELS[chat.kind] || "";
 async function loadChats() {
   chatList = await api("/api/chats");
   $("chatOptions").replaceChildren(...allChats().map(chat => el("option", { value: chat.name }, chatKindLabel(chat))));

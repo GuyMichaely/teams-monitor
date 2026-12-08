@@ -25,6 +25,12 @@ assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', '@Dan
 for (const text of ['ask guy about it', 'GUY, ping', '(guy)']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), ['My name'], text);
 for (const text of ['hey guys', 'Guyana trip', 'the guyline']) assert.deepEqual(names(DEFAULT_POLICIES, facts('P', GROUP, 'Alex', text)), [], text);
 
+// Each chat kind has its name; is_group is group chats only.
+const kinds = { is_dm: '19:a_b@unq.gbl.spaces', is_group: GROUP, is_meeting: '19:meeting_m@thread.v2', is_channel: '19:c@thread.tacv2' };
+for (const [name, id] of Object.entries(kinds)) for (const [other, otherId] of Object.entries(kinds))
+  assert.equal(evaluate(compile(name).ast, facts('X', otherId, 'Alex', 'hi')), name === other, `${name} in ${other}`);
+assert.deepEqual(names(DEFAULT_POLICIES, facts('Brain Break > General', '19:c@thread.tacv2', 'Alex', 'hi @Guy', [{ id: ME, name: 'Guy' }])), ['Mentions of me', 'My name'], 'channels go through the policies');
+
 // The language, with JavaScript precedence: || < && < | < ^ < & < ==/!= (left to right) < !.
 const f = facts('Release Team', RELEASE, 'Dana', 'deployment finished, no action needed', [{ id: DANA, name: 'Dana' }, { id: ME, name: 'Guy' }]);
 const is = (text, expected, bindings) => assert.equal(evaluate(compile(text).ast, f, bindings), expected, text);

@@ -160,7 +160,7 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
   - **Searchable:** messages carry `content` and Teams' own search keys.
   - **Unverified:** whether Teams writes a new message to the cache before the chat is opened. The monitor opens every unread chat, so the snapshot can't tell. Check it during implementation by reading the cache before the monitor opens a chat. New messages reach the agent from the poll, not the cache, so this only matters for history reads during a session.
 - **Chats only (user).** Meeting chats are chats.
-  - **Channels: later (user).** The cache has 18 channels, of which only 3 have posts; the newest was 3.5 days old. Reading and posting would be easy. Detecting new posts is the real work, because the monitor doesn't watch channels.
+  - **Channels: later (user).** The cache has 18 channels, of which only 3 have posts; the newest was 3.5 days old. Reading and posting would be easy. Detecting new posts is the real work, because the monitor doesn't watch channels. (December 7, 2026: the monitor watches channels now and hands their posts to the agent; the tools still refuse channel IDs.)
   - **Calendar:** not in scope.
 - **Search (user):** search everything we have "in a robust way, probably as robust as our Teams search is good":
   - the cache, using Teams' search keys;

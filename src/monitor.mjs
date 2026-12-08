@@ -12,6 +12,7 @@ import { ensureTeams, getChatSession, evalOnPage } from './teams.mjs';
 import { createTeamsAuth } from './teams-auth.mjs';
 import { createTeamsApi } from './teams-api.mjs';
 import { readChatList } from './chat-list.mjs';
+import { chatKind } from './rules.mjs';
 import { monitorMessage, unreadChats } from './teams-messages.mjs';
 import { logEvent } from './state.mjs';
 
@@ -42,7 +43,7 @@ export function createTeamsIO() {
       // an unnamed group) is looked up in Teams' cache, which names chats as Teams does.
       const list = readChatList();
       const names = new Map([...(list?.chats || []), ...(list?.otherChats || [])].map(chat => [chat.id, chat.name]));
-      if (chats.some(chat => !names.has(chat.threadId) && !chat.topic)) {
+      if (chats.some(chat => !names.has(chat.threadId) && (!chat.topic || chatKind(chat.threadId) === 'channel'))) {
         try { for (const chat of (await readTeamsCache()).chats) names.set(chat.threadId, chat.name); } catch { /* fall back below */ }
       }
       return chats.map(chat => ({ name: names.get(chat.threadId) || chat.topic || chat.latestAuthor || chat.threadId,
@@ -51,16 +52,16 @@ export function createTeamsIO() {
     async read(chat, after) {
       return (await api.messagesAfter(chat.threadId, after)).map(monitorMessage).filter(Boolean);
     },
-    // Teams' chat list shows one-on-one and group chats; meeting chats are kept apart (otherChats).
-    chatList: async () => (await readTeamsCache()).chats.filter(chat => !/^19:meeting_/.test(chat.threadId)),
+    // The picker's chat list is one-on-one and group chats; meeting chats and channels are kept apart (otherChats).
+    chatList: async () => (await readTeamsCache()).chats.filter(chat => ['dm', 'group'].includes(chatKind(chat.threadId))),
     teamsCache: () => readTeamsCache(),
     stop: () => auth.stop(),
   };
 }
 
 // Runs inside Teams, read-only. Teams' local cache (IndexedDB) knows more than its chat
-// list: hidden and meeting chats, and people with their user IDs (verified live on
-// November 28, 2026: 211 conversations, 8,510 messages). Channels are left out.
+// list: hidden and meeting chats, channels, and people with their user IDs (verified
+// live on November 28, 2026: 211 conversations, 8,510 messages).
 export async function readTeamsCacheInDocument() {
   const open = name => new Promise((resolve, reject) => {
     const request = indexedDB.open(name);
@@ -88,10 +89,18 @@ export async function readTeamsCacheInDocument() {
   };
   let db = await open(conversationsDb);
   try {
-    for (const c of await all(db, 'conversations')) {
-      if (!/@(thread\.v2|unq\.gbl\.spaces)$/.test(c.id || '')) continue;
+    const conversations = await all(db, 'conversations');
+    // Channels are named "Team > Channel" (teams-messages.mjs, channelName); a team's own thread is its General channel.
+    const teams = new Map(conversations.filter(c => c.threadProperties?.threadType === 'space').map(c => [c.id, String(c.threadProperties.spaceThreadTopic || '').trim()]));
+    const channelName = c => [teams.get(c.threadProperties?.threadType === 'space' ? c.id : c.threadProperties?.spaceId),
+      c.threadProperties?.threadType === 'space' ? 'General' : String(c.threadProperties?.topic || '').trim()].filter(Boolean).join(' > ');
+    for (const c of conversations) {
+      const channel = /@thread\.(tacv2|skype)$/.test(c.id || '');
+      if (!channel && !/@(thread\.v2|unq\.gbl\.spaces)$/.test(c.id || '')) continue;
       const at = Number(c.lastMessageTimeUtc) || 0;
-      const name = String(c.threadProperties?.topic || '').trim() || c.chatTitle?.shortTitle;
+      // A channel I never joined has no newest message: it never alerts, so it isn't offered.
+      if (channel && !at) continue;
+      const name = channel ? channelName(c) : String(c.threadProperties?.topic || '').trim() || c.chatTitle?.shortTitle;
       if (name) chats.push({ threadId: c.id, name, at });
       // Profile names (rank 0) beat message display names (rank 1).
       for (const user of c.chatTitle?.avatarUsersInfo || []) person(user.mri, user.displayName, at, 0);

@@ -62,7 +62,7 @@ export function validatePolicies(policies) {
 }
 
 /**
- * What a policy sees of a message. kind is 'dm' | 'group' | 'self' | 'unknown';
+ * What a policy sees of a message. kind is 'dm' | 'group' | 'meeting' | 'channel' | 'self' | 'unknown';
  * an unknown thread ID falls back to "chat is named after the author" for DMs.
  * message.mentions is [{ id, name }] (teams.mjs). meId is my Teams user ID
  * (data/chats.json); my mention names (alerts.mentionNames) are matched by exact

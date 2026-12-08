@@ -2,7 +2,7 @@
 // message as the policies see it (shapes recorded on December 7, 2026).
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
-import { chatState, isWatchedChat, monitorMessage, unreadChats } from '../src/teams-messages.mjs';
+import { channelName, chatState, isWatchedChat, monitorMessage, unreadChats } from '../src/teams-messages.mjs';
 
 const ME = '8:orgid:me', DANA = '8:orgid:dana', BOB = '8:orgid:bob';
 const contact = id => `https://teams.cloud.microsoft/api/chatsvc/amer/v1/users/ME/contacts/${id}`;
@@ -13,22 +13,28 @@ const conversation = (id, { last = 0, read = 0, from = DANA, topic } = {}) => ({
 });
 
 // ---- which chats -----------------------------------------------------------------------
-assert.ok(isWatchedChat('19:a_b@unq.gbl.spaces') && isWatchedChat('19:abc@thread.v2'));
-for (const id of ['19:meeting_x@thread.v2', '48:notes', '48:notifications', '19:x@thread.tacv2', '19:x@thread.skype', null]) assert.ok(!isWatchedChat(id), id);
+for (const id of ['19:a_b@unq.gbl.spaces', '19:abc@thread.v2', '19:meeting_x@thread.v2', '19:x@thread.tacv2', '19:x@thread.skype']) assert.ok(isWatchedChat(id), id);
+for (const id of ['48:notes', '48:notifications', '48:calllogs', null]) assert.ok(!isWatchedChat(id), id);
 
 const list = [
   conversation('19:dm_me@unq.gbl.spaces', { last: 2000, read: 1000 }),                        // unread
   conversation('19:group@thread.v2', { last: 3000, read: 1000, topic: ' Release Team ' }),      // unread, newest
   conversation('19:read@thread.v2', { last: 3000, read: 3000 }),                                // read before the poll
   conversation('19:mine@thread.v2', { last: 3000, read: 1000, from: ME }),                      // my message is the newest
-  conversation('19:meeting_m@thread.v2', { last: 3000, read: 0 }),                              // meeting chats aren't watched
+  conversation('19:meeting_m@thread.v2', { last: 2500, read: 0 }),                              // a meeting chat never read
   conversation('48:notifications', { last: 3000, read: 0 }),
   conversation('19:empty@thread.v2'),                                                           // no messages
 ];
-assert.deepEqual(unreadChats(list, ME).map(chat => chat.threadId), ['19:group@thread.v2', '19:dm_me@unq.gbl.spaces']);
+assert.deepEqual(unreadChats(list, ME).map(chat => chat.threadId), ['19:group@thread.v2', '19:meeting_m@thread.v2', '19:dm_me@unq.gbl.spaces']);
 assert.deepEqual(chatState(list[1]), { threadId: '19:group@thread.v2', topic: 'Release Team', latestId: 3000, latestTime: new Date(3000).toISOString(),
   latestFrom: DANA, latestAuthor: 'Dana Levi', readUpTo: 1000 });
-assert.equal(unreadChats(list, null).length, 3, 'without my ID, my own newest message can\'t be told apart');
+assert.equal(unreadChats(list, null).length, 4, 'without my ID, my own newest message can\'t be told apart');
+
+// A channel: a team's own thread is its General channel; another channel's team is named by the chat list.
+const general = { ...conversation('19:team@thread.tacv2', { last: 4000, read: 1000 }), threadProperties: { threadType: 'space', spaceThreadTopic: 'Brain Break ' } };
+const other = { ...conversation('19:qa@thread.skype', { last: 4000, read: 1000 }), threadProperties: { threadType: 'topic', topic: 'KY QA', spaceId: '19:team@thread.tacv2' } };
+assert.deepEqual(unreadChats([general, other], ME).map(chat => chat.topic), ['Brain Break > General', 'KY QA']);
+assert.equal(channelName('Kentucky Team', 'KY QA'), 'Kentucky Team > KY QA');
 
 // ---- messages --------------------------------------------------------------------------
 const message = (fields) => ({ id: '1796669372376', from: contact(DANA), imdisplayname: 'Dana Levi', messagetype: 'RichText/Html',
@@ -77,4 +83,4 @@ assert.equal(monitorMessage(message({ messagetype: 'RichText/Media_Card', conten
 for (const type of ['ThreadActivity/AddMember', 'Event/Call', 'RichText/Media_CallRecording']) assert.equal(monitorMessage(message({ messagetype: type, content: '<addmember/>' })), null, type);
 assert.equal(monitorMessage(message({ content: '', properties: { deletetime: '1796669372999' } })), null);
 
-console.log('Teams messages: unread chats by read state (not meetings, feeds or my own), messages with split-name mentions, files, cards, and skipped system messages passed.');
+console.log('Teams messages: unread chats by read state (chats, meetings and channels; not feeds or my own), messages with split-name mentions, files, cards, and skipped system messages passed.');

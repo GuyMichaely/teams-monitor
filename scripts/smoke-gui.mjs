@@ -138,7 +138,7 @@ try {
   // The chat list comes from the monitor; asking for a reload needs a running monitor.
   const chats = (await json('/api/chats')).body;
   assert.deepEqual({ ...chats, loadedAt: typeof chats.loadedAt }, { loadedAt: 'string', requested: false,
-    chats: [{ id: DANA_DM, name: 'Dana Cohen', kind: 'dm' }], otherChats: [{ id: '19:meeting_x@thread.v2', name: 'Standup', kind: 'group' }],
+    chats: [{ id: DANA_DM, name: 'Dana Cohen', kind: 'dm' }], otherChats: [{ id: '19:meeting_x@thread.v2', name: 'Standup', kind: 'meeting' }],
     people: [{ id: DANA_ID, name: 'Dana Cohen' }, { id: '8:orgid:alex', name: 'Alex Smith' }] }, 'DM contacts first, then people from Teams\' cache; my own ID stays on the PC');
   assert.equal((await json('/api/chats/refresh', 'POST')).status, 409);
   // Cancelling deletes the request the monitor is working on; the list itself is untouched.

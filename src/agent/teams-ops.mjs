@@ -11,8 +11,8 @@ import { cacheQuery } from './teams-cache.mjs';
 import { composeMessage, emojiKey, toAgentMessage } from './format.mjs';
 import { HOME_DIR } from './paths.mjs';
 
-const kindOf = id => /meeting_/.test(id || '') ? 'meeting' : chatKind(id);
-const KIND_LABEL = { dm: 'one-on-one chat', group: 'group chat', meeting: 'meeting chat', self: 'your notes (self-chat)', unknown: 'chat' };
+const kindOf = chatKind;
+const KIND_LABEL = { dm: 'one-on-one chat', group: 'group chat', meeting: 'meeting chat', channel: 'team channel', self: 'your notes (self-chat)', unknown: 'chat' };
 export const chatLabel = kind => KIND_LABEL[kind] || 'chat';
 const TEXT_TYPES = /^(text\/|application\/(json|xml|javascript|x-yaml|yaml|csv))/;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -54,6 +54,8 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
     const dir = await directory();
     let chat = dir.chats.get(id);
     if (!chat) { await directory(true); chat = directoryCache.chats.get(id); }
+    // The monitor hands the agent channel posts, but its tools don't cover channels yet (agent-design.md).
+    if (!chat && kindOf(id) === 'channel') throw new OpError('Team channels can\'t be read or written with these tools yet; only their new posts reach you. Alert the user if one needs them.');
     if (!chat) throw new OpError(`Unknown chat ID ${id}. Use lookup to find chats by name.`);
     return chat;
   }

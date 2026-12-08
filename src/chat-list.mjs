@@ -1,6 +1,6 @@
 // The full Teams chat list, for picking chats in alert policies (data/chats.json):
 //   chats       Teams' chat list (one-on-one and group chats), in Teams' order: most recent first
-//   otherChats  meeting chats, newest first
+//   otherChats  meeting chats and channels ("Team > Channel"), newest first
 //   people      [{ id, name }]: Teams user IDs for mentions("Name"), DM contacts first
 //   me          my Teams user ID
 //
@@ -74,10 +74,12 @@ export function rememberChats(rows) {
   if (!list) return;
   const seen = rows.map(entry).filter(keep);
   const ids = new Set(seen.map(chat => chat.id));
-  const chats = [...seen, ...list.chats.filter(chat => !ids.has(chat.id))];
-  const otherChats = (list.otherChats || []).filter(chat => !ids.has(chat.id));
+  // Meeting chats and channels stay with the other chats, moved to their top.
+  const listed = chat => chat.kind === 'dm' || chat.kind === 'group';
+  const chats = [...seen.filter(listed), ...list.chats.filter(chat => !ids.has(chat.id))];
+  const otherChats = [...seen.filter(chat => !listed(chat)), ...(list.otherChats || []).filter(chat => !ids.has(chat.id))];
   const key = value => JSON.stringify(value.map(chat => [chat.id, chat.name]));
-  if (key(chats) !== key(list.chats) || otherChats.length !== (list.otherChats || []).length) write({ ...list, chats, otherChats });
+  if (key(chats) !== key(list.chats) || key(otherChats) !== key(list.otherChats || [])) write({ ...list, chats, otherChats });
 }
 
 export function requestChatList() {

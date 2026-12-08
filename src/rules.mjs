@@ -2,15 +2,19 @@
 
 export const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/^@\s*/, '');
 
-// Teams' own chat thread IDs (read from the rail row) say what kind of chat it is:
+// Teams' own chat thread IDs say what kind of chat it is:
 //   19:<user>_<user>@unq.gbl.spaces  one-on-one
-//   19:<id>@thread.v2                group, channel or meeting
+//   19:meeting_<id>@thread.v2        meeting chat
+//   19:<id>@thread.v2                group chat
+//   19:<id>@thread.tacv2             team channel (@thread.skype in older teams)
 //   48:notes                         self-chat
 export function chatKind(threadId) {
   const id = String(threadId || '');
   if (/@unq\.gbl\.spaces$/i.test(id)) return 'dm';
   if (/^48:/.test(id)) return 'self';
-  if (/@thread\.(v2|tacv2|skype)$/i.test(id)) return 'group';
+  if (/^19:meeting_.*@thread\.v2$/i.test(id)) return 'meeting';
+  if (/@thread\.v2$/i.test(id)) return 'group';
+  if (/@thread\.(tacv2|skype)$/i.test(id)) return 'channel';
   return 'unknown';
 }
 

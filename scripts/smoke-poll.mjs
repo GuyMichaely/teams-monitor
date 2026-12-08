@@ -81,7 +81,7 @@ assert(!messages.some(e => e.text === 'from before startup'), 'backlog from befo
 delivered.length = 0; reads.length = 0;
 await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 assert.equal(delivered.length, 0);
-assert.deepEqual(reads, [['Broken', 0]], 'only the failing chat is read again');
+assert.deepEqual(reads, [['Broken', startMs - 1]], 'only the failing chat is read again, and a chat never read only from startup on');
 assert.equal(readEvents().filter(e => e.kind === 'message').length, 4);
 assert.equal(readEvents().filter(e => e.kind === 'error' && e.chat === 'Broken').length, 1, 'a repeating read error is logged once');
 // The poll window reaches back to the failing chat's message, so it stays listed.

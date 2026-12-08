@@ -8,10 +8,16 @@
 
 import { escapeHtml, htmlToText, rawFields } from './agent/format.mjs';
 
-// Chats the monitor watches: one-on-one and group chats, as in Teams' chat list. Meeting
-// chats never showed there (so they never alerted); channels, the self-chat and Teams'
-// own feeds (48:notifications, 48:calllogs, ...) are left out too.
-export const isWatchedChat = id => /^19:[^@]+@(thread\.v2|unq\.gbl\.spaces)$/.test(id || '') && !/^19:meeting_/.test(id);
+// Chats the monitor watches: one-on-one, group and meeting chats, and team channels
+// (user request, December 7, 2026; policies tell them apart with is_meeting and
+// is_channel). The chat list has the channels Teams follows for me: a team's channels I
+// never joined have no read state or newest message there, and Teams doesn't notify for
+// them either. The self-chat and Teams' own feeds (48:notifications, ...) are left out.
+export const isWatchedChat = id => /^19:[^@]+@(thread\.(v2|tacv2|skype)|unq\.gbl\.spaces)$/.test(id || '');
+
+// A channel as Teams' activity feed names it: "Team > Channel". A team's first channel
+// (General) is the team's own thread, named only after the team.
+export const channelName = (team, channel) => [team, channel].filter(Boolean).join(' > ');
 
 // Calls, recordings and member changes: nobody wrote them.
 const NOT_WRITTEN = /^(ThreadActivity|Event)\/|^RichText\/Media_Call/;
@@ -21,10 +27,12 @@ const number = value => Number(String(value ?? '').split(';')[0]) || 0;
 
 /** A chat-list record as { threadId, topic, latestId, latestTime, latestFrom, latestAuthor, readUpTo }. */
 export function chatState(conversation) {
-  const last = conversation.lastMessage || {};
+  const last = conversation.lastMessage || {}, props = conversation.threadProperties || {};
+  const topic = String(props.topic || '').trim();
   return {
     threadId: conversation.id,
-    topic: String(conversation.threadProperties?.topic || '').trim() || null,
+    // Another channel's team is only named in the team's own thread (props.spaceId), so the chat list names it.
+    topic: (props.threadType === 'space' ? channelName(String(props.spaceThreadTopic || '').trim(), 'General') : topic) || null,
     latestId: number(last.id),
     latestTime: last.originalarrivaltime ? new Date(last.originalarrivaltime).toISOString() : null,
     latestFrom: userId(last.from),

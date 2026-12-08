@@ -97,7 +97,8 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
   const meId = io.me?.() || readChatList()?.me || null; // my Teams user ID, for mentions(me)
   const forAgent = [];
   for (const chat of unread) {
-    const after = Math.max(chat.readUpTo, cursors[chat.threadId] || 0);
+    // Older messages never alert, so a chat never read (a meeting chat, a channel) isn't read back to its start.
+    const after = Math.max(chat.readUpTo, cursors[chat.threadId] || 0, startMs - 1);
     if (chat.latestId <= after) continue;
     let messages;
     try { messages = await io.read(chat, after); }
@@ -123,7 +124,7 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
       const mine = facts.kind === 'self' || isSelf(message.author, me) || (meId && message.authorId === meId);
       // Agent mode: the agent decides, the policies are its fallback. My own messages never wake it.
       if (agent && !mine) {
-        forAgent.push({ chat: { id: chat.threadId, name: chat.name, kind: /meeting_/.test(chat.threadId) ? 'meeting' : facts.kind }, message, facts, at: Date.parse(message.time) || Date.now() });
+        forAgent.push({ chat: { id: chat.threadId, name: chat.name, kind: facts.kind }, message, facts, at: Date.parse(message.time) || Date.now() });
         logEvent({ kind: 'message', chat: chat.name, chatKind: facts.kind, author: message.author, text: message.text.slice(0, 1000), time: message.time, policies: [], agent: true });
         continue;
       }

@@ -19,11 +19,14 @@ export const FUNCTIONS = {
 };
 export const NAMES = {
   is_dm: 'In a one-on-one chat',
-  is_group: 'In a group or meeting chat',
+  is_group: 'In a group chat',
+  is_meeting: 'In a meeting chat',
+  is_channel: 'In a team channel',
   true: 'Always true (so is any number but 0)',
   false: 'Always false (so is 0)',
 };
 const CONSTANTS = { true: true, false: false };
+const CHAT_KINDS = { is_dm: 'dm', is_group: 'group', is_meeting: 'meeting', is_channel: 'channel' };
 const MAX_TEXT = 4000, MAX_DEPTH = 60, MAX_VALUE = 500;
 
 export const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/^@\s*/, '');
@@ -307,7 +310,7 @@ export function evaluate(node, facts, bindings = {}) {
     case 'xor': return value(node.args[0]) !== value(node.args[1]);
     case 'eq': return value(node.args[0]) === value(node.args[1]);
     case 'const': return node.value;
-    case 'name': return node.name === 'is_dm' ? facts.kind === 'dm' : node.name === 'is_group' ? facts.kind === 'group' : false;
+    case 'name': return node.name in CHAT_KINDS && facts.kind === CHAT_KINDS[node.name];
     case 'call':
       switch (node.fn) {
         case 'contains': return node.patterns.some(pattern => pattern.test(facts.text));
