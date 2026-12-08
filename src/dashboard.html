@@ -437,7 +437,7 @@ function alertResult(alert, sentLabel) {
 }
 
 function messageHtml(e, time, result) {
-  // Older entries carry the hardcoded reasons the MVP used before policies.
+  // Older entries carry the hardcoded reasons used before policies.
   const tags = (e.policies || (e.reasons || []).map(r => ({ dm: "DM", mention: "@mention", name: "name" }[r] || r)))
     .map(name => '<span class="chip policy-chip">' + escapeHtml(name) + "</span>").join("");
   return '<li class="event"><div class="time">' + escapeHtml(when(time)) + '</div><div><span class="who">' + escapeHtml(e.author) +

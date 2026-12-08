@@ -1,6 +1,6 @@
 # TM
 
-Personal Microsoft Teams monitor (MVP). It reads the new Teams desktop client (WebView2) over the Chrome DevTools Protocol, and alerts an Android phone when a new message matches one of my **alert policies**. Until I save my own, the defaults alert on:
+Personal Microsoft Teams monitor. It reads Teams through Teams' own chat service, signed in through its own Teams window, and alerts an Android phone when a new message matches one of my **alert policies**. Until I save my own, the defaults alert on:
 
 - a **DM** (a one-on-one chat, recognised by Teams' own chat ID ending in `@unq.gbl.spaces`),
 - a real Teams **@mention** of one of my names (`alerts.mentionNames`), or
@@ -14,7 +14,7 @@ The previous agentic system (LLM policy, scheduling, presence, Cloudflare Worker
 
 ## Requirements
 
-- Windows with the new Teams desktop client (`ms-teams.exe`).
+- Windows and Google Chrome (the monitor runs Teams on the web in its own Chrome window).
 - Bun 1.4+. The monitor and dashboard use no npm packages; agent mode uses the Claude Agent SDK and zod (`bun install` once).
 - For agent mode: `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, a one-year token from `claude setup-token` (the SDK's own `claude.exe` can run it: `node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe setup-token`). It uses my Claude subscription, so its usage limits are shared with my own Claude use.
 - The existing Cloudflare Tunnel (`teams-gui`) for the phone's WebSocket and remote dashboard, run by its token: `TUNNEL_TOKEN` in `.env` (`cloudflared tunnel token <tunnel>` prints it). The PC holds nothing else of Cloudflare's: the public address is a DNS record in Cloudflare that points at the tunnel.
@@ -85,7 +85,7 @@ Switch **Mode** to **Agent** on the Main tab (with a **permission set**, and **D
 
 ## Running
 
-Normal startup is the tray app: the **TM — MVP** desktop shortcut for this folder (or `bun run desktop`). It starts the supervised GUI, the monitor and the tunnel. Build/rebuild it with `bun run desktop:install` (quit the tray first). From a terminal, `bun run system:start | system:stop | system:restart | system:status | system:quit` control the installed tray.
+Normal startup is the tray app: the **TM** desktop shortcut (or `bun run desktop`). It starts the supervised GUI, the monitor and the tunnel. Build/rebuild it with `bun run desktop:install` (quit the tray first). From a terminal, `bun run system:start | system:stop | system:restart | system:status | system:quit` control the installed tray.
 
 Without the tray:
 
@@ -121,7 +121,7 @@ src/
                      timers.mjs, requests.mjs (approvals and questions), transcript.mjs, prompt.mjs, gui-routes.mjs.
   gui-supervisor.mjs, supervisor-status.mjs, process-diagnostics.mjs  GUI supervision.
 scripts/windows/TeamsMonitorTray.cs  Native tray app.
-android-app/                         Android companion; this branch publishes it as the separate "TM MVP" app.
+android-app/                         Android companion app (TM).
 ```
 
 - Each poll asks Teams' chat service for the chats updated since the last poll, and reads only messages I haven't read (in any Teams) and the monitor hasn't handled yet. A message I read before the poll never alerts. Nothing is clicked or marked read: chats stay unread for me.
@@ -138,7 +138,7 @@ The monitor uses its own Teams: Teams on the web in a Chrome window with its own
 
 ## Android app
 
-The MVP has its own app, **TM MVP** (`com.guymichaely.teamsmonitor.mvp`, orange icon), which installs next to the prod **TM** app instead of updating it. Download the [latest MVP APK](https://github.com/GuyMichaely/teams-monitor/releases/download/android-mvp-latest/teams-monitor-mvp.apk) (or open `/app-debug.apk` on the dashboard host: a page with install steps that starts the download right away). The GitHub Action builds and publishes it on Android changes pushed to `mvp`; prod's app still comes from `main`. When switching to the MVP stack, press Kill in TM and open TM MVP, pressing Start if it was killed; to switch back, press Kill in TM MVP. Kill switches off the app's FCM receiver and ends it, so nothing wakes it until Start. See `android-app/README.md`.
+The phone app is **TM**. Download the [latest APK](https://github.com/GuyMichaely/teams-monitor/releases/download/android-latest/teams-monitor.apk) (or open `/app-debug.apk` on the dashboard host: a page with install steps that starts the download right away). The GitHub Action builds and publishes it on Android changes pushed to `main`. Opening the app syncs it with the PC, which then sends alerts to it. See `android-app/README.md`.
 
 ## Tests
 

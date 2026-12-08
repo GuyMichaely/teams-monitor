@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main, mvp]
+    branches: [main]
     paths:
       - "android-app/**"
       - ".github/workflows/android-apk.yml"
@@ -11,23 +11,21 @@ on:
 permissions:
   contents: write
 
-# Two release streams that install side by side (user decision, November 28, 2026):
-# main builds the prod app into android-latest; mvp builds the MVP app
-# (com.guymichaely.teamsmonitor.mvp, "TM MVP") into android-mvp-latest.
+# One app, built from main into the android-latest release (user decision, December 7,
+# 2026: the separate prod and MVP streams were merged into this one).
 concurrency:
-  group: android-apk-release-${{ github.ref_name }}
+  group: android-apk-release
   cancel-in-progress: false
 
 env:
   ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
-  FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ github.ref_name == 'main' && secrets.FIREBASE_GOOGLE_SERVICES_JSON_BASE64 || secrets.FIREBASE_GOOGLE_SERVICES_JSON_MVP_BASE64 }}
-  FLAVOR: ${{ github.ref_name == 'main' && 'prod' || 'mvp' }}
-  RELEASE_TAG: ${{ github.ref_name == 'main' && 'android-latest' || 'android-mvp-latest' }}
-  APK_NAME: ${{ github.ref_name == 'main' && 'teams-monitor.apk' || 'teams-monitor-mvp.apk' }}
+  FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+  RELEASE_TAG: android-latest
+  APK_NAME: teams-monitor.apk
 
 jobs:
   build:
-    if: github.ref_name == 'main' || github.ref_name == 'mvp'
+    if: github.ref_name == 'main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,8 +78,7 @@ jobs:
         run: |
           chmod +x gradlew
           version_code=$((100000 + GITHUB_RUN_NUMBER))
-          variant="${FLAVOR^}Debug"
-          ./gradlew "test${variant}UnitTest" "assemble${variant}" --no-daemon \
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon \
             -PappVersionCode="$version_code" \
             -PappVersionName="1.0.${GITHUB_RUN_NUMBER}"
 
@@ -89,7 +86,7 @@ jobs:
         if: steps.signing.outputs.configured == 'true'
         shell: bash
         run: |
-          apk="android-app/app/build/outputs/apk/$FLAVOR/debug/app-$FLAVOR-debug.apk"
+          apk="android-app/app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
           cp "$apk" "$RUNNER_TEMP/$APK_NAME"
 
@@ -97,7 +94,7 @@ jobs:
         if: steps.signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.FLAVOR }}-apk
+          name: apk
           path: ${{ runner.temp }}/${{ env.APK_NAME }}
           if-no-files-found: error
 
@@ -110,14 +107,8 @@ jobs:
           apk="$RUNNER_TEMP/$APK_NAME"
           tag="$RELEASE_TAG"
           version_name="1.0.${GITHUB_RUN_NUMBER}"
-          if [[ "$FLAVOR" == prod ]]; then
-            title="Latest Android build (${version_name})"
-            latest=(--latest)
-          else
-            # Never take the repository's "Latest" badge from prod's release.
-            title="Latest MVP Android build (${version_name})"
-            latest=(--latest=false)
-          fi
+          title="Latest Android build (${version_name})"
+          latest=(--latest)
           notes="Automated debug build ${version_name} from ${GITHUB_SHA}, signed with the same debug key used by local builds on the development PC. Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Download ${APK_NAME} on the phone and install it over the existing app."
 
           if gh release view "$tag" >/dev/null 2>&1; then

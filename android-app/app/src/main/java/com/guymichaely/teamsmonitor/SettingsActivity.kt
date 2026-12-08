@@ -145,8 +145,7 @@ class SettingsActivity : AppCompatActivity() {
         if (urlChanged) prefs.serverUrl = url!!
         if (tokenChanged) prefs.token = token
         AppLog.event(this, "connection_changed", "server=${prefs.serverUrl} tokenConfigured=${prefs.token.isNotBlank()}")
-        // Reconnect with the new address or token; a killed app waits for Start.
-        if (RunControl.isKilled(this)) return
+        // Reconnect with the new address or token.
         NotificationTransport.sync(this)
         if (prefs.alertTransport == "websocket" || prefs.websocketRecoveryRequested) AlertService.reconnect(this)
     }

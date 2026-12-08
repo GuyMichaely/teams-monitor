@@ -6,9 +6,9 @@
 <meta name="referrer" content="no-referrer">
 <!-- Starts the download; the page stays because GitHub serves the APK as an attachment. -->
 <meta http-equiv="refresh" content="0;url={{APK_URL}}">
-<title>TM MVP download</title>
+<title>TM download</title>
 <style>
-  :root { --bg: #15181d; --panel: #1d2128; --line: #2c323c; --text: #e6e8eb; --muted: #8b93a1; --accent: #e07a1f; }
+  :root { --bg: #15181d; --panel: #1d2128; --line: #2c323c; --text: #e6e8eb; --muted: #8b93a1; --accent: #4f5bd5; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
   main { max-width: 520px; margin: 0 auto; padding: 32px 16px; }
   h1 { font-size: 24px; margin: 0 0 4px; }
@@ -21,22 +21,21 @@
 </head>
 <body>
 <main>
-  <h1>TM MVP</h1>
-  <div class="muted" id="release">Android app for the MVP stack</div>
+  <h1>TM</h1>
+  <div class="muted" id="release">Android app</div>
   <p>The download has started. If it didn't, use the button.</p>
-  <a class="button" href="{{APK_URL}}">Download teams-monitor-mvp.apk</a>
+  <a class="button" href="{{APK_URL}}">Download teams-monitor.apk</a>
   <div class="panel">
     <ol>
       <li>Open the downloaded file and install it. Android may ask you to allow installs from this browser.</li>
-      <li>TM MVP installs next to TM; it does not replace it.</li>
-      <li>Stop TM first (Kill, or Android's Force stop), so only one app receives alerts.</li>
-      <li>Open TM MVP. If it says Killed, press Start. On first use, enter the access token in Settings.</li>
+      <li>It updates TM if TM is installed.</li>
+      <li>Open TM. On first use, enter the server address and access token in Settings.</li>
     </ol>
   </div>
 </main>
 <script>
   // Build number and date of the published release, when GitHub answers.
-  fetch("https://api.github.com/repos/GuyMichaely/teams-monitor/releases/tags/android-mvp-latest")
+  fetch("https://api.github.com/repos/GuyMichaely/teams-monitor/releases/tags/android-latest")
     .then(r => r.ok ? r.json() : null)
     .then(release => {
       if (!release) return;

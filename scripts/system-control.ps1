@@ -3,7 +3,6 @@
 [CmdletBinding()]
 param(
     [Parameter(Position=0)][ValidateSet('start','stop','restart','status','quit')][string]$Action = 'start',
-    [switch]$Agentic,
     [ValidateRange(1,300)][int]$TimeoutSeconds = 180
 )
 $ErrorActionPreference = 'Stop'
@@ -33,7 +32,7 @@ if (-not $pipe) {
         $pipe = Connect-Tray 5000
         if (-not $pipe) { throw 'The tray is running but local control is unavailable. Quit it and rebuild with bun run desktop:install.' }
     } elseif ($Action -in @('start','restart')) {
-        & (Join-Path $PSScriptRoot 'start-desktop.ps1') -Agentic:$Agentic
+        & (Join-Path $PSScriptRoot 'start-desktop.ps1')
         $pipe = Connect-Tray 15000
         if (-not $pipe) { throw 'The tray did not open local control. Check data/desktop/tray.log.' }
     } else {

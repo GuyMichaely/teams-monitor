@@ -34,7 +34,7 @@ try {
   assert.equal(download.status, 200, 'the download link is a public page, no token');
   assert.match(download.headers.get('content-type'), /text\/html/);
   const downloadPage = await download.text();
-  assert.match(downloadPage, /http-equiv="refresh" content="0;url=https:\/\/github\.com\/GuyMichaely\/teams-monitor\/releases\/download\/android-mvp-latest\/teams-monitor-mvp\.apk"/);
+  assert.match(downloadPage, /http-equiv="refresh" content="0;url=https:\/\/github\.com\/GuyMichaely\/teams-monitor\/releases\/download\/android-latest\/teams-monitor\.apk"/);
   assert(!downloadPage.includes('{{'), 'every placeholder filled');
   const language = await fetch(base + '/policy-lang.mjs');
   assert.match(language.headers.get('content-type'), /javascript/);

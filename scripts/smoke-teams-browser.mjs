@@ -8,7 +8,7 @@ import { classifyRequest } from "../src/teams-auth.mjs";
 import { loadConfig, saveConfig } from "../src/context.mjs";
 
 // The monitor's Teams window: its own Chrome profile in this home's data folder, and the
-// debug port from config, so prod and the test tenant run the same way from different homes.
+// debug port from config, so the live install and the test tenant run the same way from different homes.
 assert.equal(PROFILE_DIR, join(DATA_DIR, "teams-browser"));
 assert.equal(teamsPort(), DEFAULT_DEBUG_PORT);
 const config = await loadConfig();

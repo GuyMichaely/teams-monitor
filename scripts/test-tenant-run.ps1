@@ -1,7 +1,7 @@
-# Run the MVP against the test tenant, exactly as an install runs: the same dashboard and
+# Run the monitor against the test tenant, exactly as an install runs: the same dashboard and
 # monitor with test-home/ as their home. The monitor's Teams window is test-home/data/teams-browser
 # (signed in as userb, debug port 9230 from test-home/config). Dashboard on port 8092, no
-# tunnel and no phone, so it runs next to prod.
+# tunnel and no phone, so it runs next to the live install.
 #
 # Usage:  ./scripts/test-tenant-run.ps1 [-GuiPort 8092] [-TeamsPort 9230]
 param(

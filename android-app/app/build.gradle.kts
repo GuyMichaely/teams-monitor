@@ -22,17 +22,6 @@ android {
         versionName = appVersionName
     }
 
-    // Two apps that install side by side (user decision, November 28, 2026): prod is the
-    // live app built from main; mvp has its own ID, name, icon and release stream.
-    flavorDimensions += "stream"
-    productFlavors {
-        create("prod") { dimension = "stream" }
-        create("mvp") {
-            dimension = "stream"
-            applicationIdSuffix = ".mvp"
-        }
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = false

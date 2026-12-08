@@ -91,7 +91,7 @@ object NotificationTransport {
                 else if (state.isNull("fallbackTransport")) "none"
                 else state.optString("fallbackTransport")
         )
-        // The main screen shows the PC's mode, read only (round 4). Prod's PC doesn't send it.
+        // The main screen shows the PC's mode, read only (round 4).
         prefs.pcMode = modeText(state.optJSONObject("agent"))
         AlertState.changed(context)
         // Apply after policy, which clears observations superseded by control pushes.

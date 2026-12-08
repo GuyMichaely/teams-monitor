@@ -8,10 +8,6 @@
     <string name="test_alarm">Test alarm</string>
     <string name="stop_alarm">Stop alarm</string>
     <string name="alarm_failed">Could not play the alarm. See diagnostics.</string>
-    <string name="kill">Kill</string>
-    <string name="start">Start</string>
-    <string name="stopped_warning">Killed: not receiving alerts. Start makes this app the active one.</string>
-    <string name="status_killed">Alerts: killed (FCM off, no sync, no WebSocket)</string>
     <string name="state_on">on</string>
     <string name="state_off">off</string>
     <string name="dnd_warning">Alarms may be silenced by Do Not Disturb</string>

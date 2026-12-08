@@ -16,7 +16,7 @@ import { compile, evaluate, PolicySyntaxError, renameChats } from './policy-lang
 export const MAX_DELAY_SECONDS = 86_400;
 const MAX_POLICIES = 100, MAX_BINDINGS = 200;
 
-// Used until the user saves their own list: the alerts the MVP had hardcoded.
+// Used until the user saves their own list: the alerts that were hardcoded before policies.
 export const DEFAULT_POLICIES = [
   { id: 'dms', name: 'Direct messages', enabled: true, delaySeconds: 0, when: 'is_dm' },
   { id: 'mentions', name: 'Mentions of me', enabled: true, delaySeconds: 0, when: 'mentions(me)' },

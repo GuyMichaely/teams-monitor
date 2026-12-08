@@ -47,7 +47,6 @@ object EventFeed {
                 "volume_changed" -> "a volume button"
                 "test_button" -> "Stop alarm pressed"
                 "replaced" -> "a newer alarm"
-                "killed" -> "Kill"
                 else -> reason ?: "unknown reason"
             })
             "alarm_suppressed" -> entry(Kind.ALARM, "No alarm: " + when (val reason = field("reason")) {
@@ -57,8 +56,6 @@ object EventFeed {
             })
             "failure" -> entry(Kind.FAILURE, details.substringAfter("message=", "Failure"))
             "pc_recovered" -> entry(Kind.INFO, details.substringAfter("message=", "The PC reports the monitor is running again."))
-            "app_killed" -> entry(Kind.INFO, "Killed")
-            "app_started" -> entry(Kind.INFO, "Started")
             else -> null
         }
     }

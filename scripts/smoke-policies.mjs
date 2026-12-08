@@ -10,7 +10,7 @@ const facts = (chat, threadId, author, text, mentions = [], meId = ME) => messag
   message: { author, text, mentions: mentions.map(m => typeof m === 'string' ? { id: null, name: m } : m) } });
 const names = (policies, f) => matchPolicies(policies, f).matched.map(p => p.name);
 
-// The defaults reproduce the alerts the MVP had hardcoded.
+// The defaults reproduce the alerts that were hardcoded before policies.
 validatePolicies(DEFAULT_POLICIES);
 assert.deepEqual(names(DEFAULT_POLICIES, facts('Alex Smith', DM, 'Alex Smith', 'lunch?')), ['Direct messages']);
 assert.deepEqual(names(DEFAULT_POLICIES, facts('Project X', GROUP, 'Alex', 'lunch?')), []);

@@ -28,7 +28,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import java.text.DateFormat
 
-/** Main screen: status, quick toggles, dashboard, test alarm, Kill/Start, Events. Diagnostics and Settings are in the top bar. */
+/** Main screen: status, quick toggles, dashboard, test alarm, Events. Diagnostics and Settings are in the top bar. */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
@@ -55,7 +55,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
         AlertNotifier.createChannels(this)
-        AppLog.event(this, "main_create", "network=${AppLog.networkSummary(this)} killed=${RunControl.isKilled(this)}")
+        AppLog.event(this, "main_create", "network=${AppLog.networkSummary(this)}")
 
         findViewById<TextView>(R.id.conn_status).setOnClickListener { showDeliveryDetails() }
         findViewById<View>(R.id.dnd_fix).setOnClickListener { openDndSettings() }
@@ -84,12 +84,6 @@ class MainActivity : AppCompatActivity() {
                 }.onFailure { Toast.makeText(this, R.string.alarm_failed, Toast.LENGTH_LONG).show() }
             }
             refreshTestButton()
-        }
-        findViewById<Button>(R.id.btn_kill).setOnClickListener { RunControl.kill(this) }
-        findViewById<Button>(R.id.btn_start).setOnClickListener {
-            RunControl.start(this)
-            refreshRunState()
-            refreshStatus()
         }
 
         requestNotifPermission()
@@ -120,10 +114,8 @@ class MainActivity : AppCompatActivity() {
             this, statusReceiver, IntentFilter(AlertState.ACTION_STATUS),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        // A killed app stays killed until Start, so looking at it does not take FCM from the other app.
-        if (!RunControl.isKilled(this)) NotificationTransport.sync(this)
+        NotificationTransport.sync(this)
         prefs.observe(settingsListener)
-        refreshRunState()
         refreshStatus()
         refreshTestButton()
         refreshToggles()
@@ -198,13 +190,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-
-    private fun refreshRunState() {
-        val killed = RunControl.isKilled(this)
-        findViewById<View>(R.id.stopped_banner).visibility = if (killed) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.btn_kill).visibility = if (killed) View.GONE else View.VISIBLE
-    }
-
     private fun refreshTestButton() {
         findViewById<Button>(R.id.btn_test_alarm).setText(
             if (AlertNotifier.isAlarmPlaying()) R.string.stop_alarm else R.string.test_alarm
@@ -226,40 +211,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         val statusView = findViewById<TextView>(R.id.conn_status)
-        if (RunControl.isKilled(this)) {
-            statusView.text = getString(R.string.status_killed)
-        } else {
-            val conn = when (AlertState.connection) {
-                AlertState.Connection.CONNECTED -> "connected"
-                AlertState.Connection.CONNECTING -> "connecting"
-                AlertState.Connection.RECONNECTING -> "reconnecting"
-                AlertState.Connection.DISCONNECTED -> "disconnected"
-            }
-            val snapshot = runCatching { org.json.JSONObject(prefs.deliveryStatusSnapshot) }.getOrNull()
-            val delivery = snapshot?.takeIf { it.optString("primary") == prefs.alertTransport }?.optJSONObject("delivery")
-            val parts = DeliveryStatus.parts(
-                prefs.alertTransport, prefs.fallbackTransport, prefs.websocketRecoveryRequested,
-                conn, prefs.fcmFid.isNotBlank(), prefs.fcmSyncPending, prefs.fcmRegistrationStatus,
-                delivery?.optString("state") ?: "unknown", delivery?.optString("activeTransport") ?: "unknown",
-                fcmAvailable = com.google.firebase.FirebaseApp.getApps(this).isNotEmpty()
-            )
-            val status = SpannableStringBuilder("Alerts: ")
-            val dark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-            parts.forEachIndexed { index, part ->
-                if (index > 0) status.append(" • ")
-                val start = status.length
-                status.append(part.text)
-                val color = when (part.tone) {
-                    DeliveryStatus.Tone.GOOD -> if (dark) 0xFF81C784.toInt() else 0xFF256029.toInt()
-                    DeliveryStatus.Tone.WAITING -> if (dark) 0xFFFFC107.toInt() else 0xFF805500.toInt()
-                    DeliveryStatus.Tone.ERROR -> if (dark) 0xFFEF9A9A.toInt() else 0xFFB71C1C.toInt()
-                    DeliveryStatus.Tone.MUTED -> if (dark) 0xFFAAAAAA.toInt() else 0xFF666666.toInt()
-                }
-                status.setSpan(ForegroundColorSpan(color), start, status.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            statusView.text = status
+        val conn = when (AlertState.connection) {
+            AlertState.Connection.CONNECTED -> "connected"
+            AlertState.Connection.CONNECTING -> "connecting"
+            AlertState.Connection.RECONNECTING -> "reconnecting"
+            AlertState.Connection.DISCONNECTED -> "disconnected"
         }
+        val snapshot = runCatching { org.json.JSONObject(prefs.deliveryStatusSnapshot) }.getOrNull()
+        val delivery = snapshot?.takeIf { it.optString("primary") == prefs.alertTransport }?.optJSONObject("delivery")
+        val parts = DeliveryStatus.parts(
+            prefs.alertTransport, prefs.fallbackTransport, prefs.websocketRecoveryRequested,
+            conn, prefs.fcmFid.isNotBlank(), prefs.fcmSyncPending, prefs.fcmRegistrationStatus,
+            delivery?.optString("state") ?: "unknown", delivery?.optString("activeTransport") ?: "unknown",
+            fcmAvailable = com.google.firebase.FirebaseApp.getApps(this).isNotEmpty()
+        )
+        val status = SpannableStringBuilder("Alerts: ")
+        val dark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        parts.forEachIndexed { index, part ->
+            if (index > 0) status.append(" • ")
+            val start = status.length
+            status.append(part.text)
+            val color = when (part.tone) {
+                DeliveryStatus.Tone.GOOD -> if (dark) 0xFF81C784.toInt() else 0xFF256029.toInt()
+                DeliveryStatus.Tone.WAITING -> if (dark) 0xFFFFC107.toInt() else 0xFF805500.toInt()
+                DeliveryStatus.Tone.ERROR -> if (dark) 0xFFEF9A9A.toInt() else 0xFFB71C1C.toInt()
+                DeliveryStatus.Tone.MUTED -> if (dark) 0xFFAAAAAA.toInt() else 0xFF666666.toInt()
+            }
+            status.setSpan(ForegroundColorSpan(color), start, status.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        statusView.text = status
         findViewById<TextView>(R.id.server).text = "Server: ${prefs.serverUrl.removePrefix("https://").ifBlank { "(not set)" }}"
         findViewById<TextView>(R.id.last_sync).text = "Last sync with the PC: ${timestamp(prefs.lastControlSyncAtMs)}"
         // The PC's mode (round 4: read only here; it's switched on the dashboard).

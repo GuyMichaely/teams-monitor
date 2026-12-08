@@ -200,12 +200,12 @@ namespace TeamsMonitorDesktop {
         Func<OwnedJob, Process> testSupervisor;
         int observedExitPid;
         string dashboard = "http://127.0.0.1:8090/";
-        public TrayApplication(string project, string runtime, EventWaitHandle showEvent, bool agentic = false) {
+        public TrayApplication(string project, string runtime, EventWaitHandle showEvent) {
             root = project; bun = runtime; show = showEvent;
             logs = Path.Combine(root, "data", "desktop"); Directory.CreateDirectory(logs);
             session = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff");
             Log("started pid=" + Process.GetCurrentProcess().Id + " parentPid=" + OwnedJob.ParentPid() + " inheritedJob=" + OwnedJob.InAnyJob());
-            window.Text = agentic ? "TM — MVP" : "TM"; window.Size = new Size(480, 340); window.MinimumSize = new Size(480, 340);
+            window.Text = "TM"; window.Size = new Size(480, 340); window.MinimumSize = new Size(480, 340);
             window.StartPosition = FormStartPosition.CenterScreen; window.BackColor = Color.FromArgb(24, 27, 32);
             window.ForeColor = Color.WhiteSmoke; window.Font = new Font("Segoe UI", 10);
             window.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -217,7 +217,7 @@ namespace TeamsMonitorDesktop {
             stop.Text = "Stop system"; StyleButton(stop); stop.SetBounds(235, 195, 200, 34); stop.Click += async delegate { if (startup != null) CancelStartup(); else await Stop(); }; window.Controls.Add(stop);
             quit.Text = "Quit TM"; StyleButton(quit); quit.SetBounds(235, 240, 200, 34); quit.Click += async delegate { await Quit(); }; window.Controls.Add(quit);
             var menu = new ContextMenuStrip();
-            menu.Items.Add(agentic ? "Show MVP status" : "Show status", null, delegate { Show(); });
+            menu.Items.Add("Show status", null, delegate { Show(); });
             menu.Items.Add("Open dashboard", null, delegate { Open(dashboard); });
             menu.Items.Add("Open logs", null, delegate { Open(Path.Combine(root, "data")); });
             menu.Items.Add(new ToolStripSeparator());
@@ -582,7 +582,7 @@ namespace TeamsMonitorDesktop {
                 using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName(root) + "_show")) {
                     if (!created) { show.Set(); return 0; }
                     if (!File.Exists(bun)) throw new FileNotFoundException("Bun is missing. Install Bun 1.4+.");
-                    using (var app = new TrayApplication(root, bun, show, Array.IndexOf(args, "--agentic") >= 0)) app.Run();
+                    using (var app = new TrayApplication(root, bun, show)) app.Run();
                     mutex.ReleaseMutex();
                 }
                 return 0;
