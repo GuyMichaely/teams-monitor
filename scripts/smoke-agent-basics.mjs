@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STARTER_SETS, currentSet, decide, validateSets, mcpName } from '../src/agent/catalog.mjs';
 import { agentSettings, validateAgent } from '../src/agent/settings.mjs';
-import { composeMessage, emojiKey, htmlToText, toAgentMessage } from '../src/agent/format.mjs';
+import { composeMessage, emojiKey, htmlToText, messageLines, toAgentMessage } from '../src/agent/format.mjs';
 import { createTimers, cancelAllTimers, makeTimer, parseAt, parseDuration, readHandover, readTimers, requestTimerCancel } from '../src/agent/timers.mjs';
 import { answerRequest, askUser, cancelAllRequests, pendingRequests } from '../src/agent/requests.mjs';
 import { listTranscripts, readTranscript, startTranscript } from '../src/agent/transcript.mjs';
@@ -64,6 +64,16 @@ assert.ok(reply.edited);
 assert.equal(toAgentMessage({ id: '1', messageType: 'RichText/Html', content: '', properties: { deletetime: '5' } }).deleted, true);
 assert.equal(toAgentMessage({ id: '2', messageType: 'ThreadActivity/AddMember', content: `<addmember><initiator>${DANA}</initiator><target>${ME}</target></addmember>` }, { names }).text,
   'Dana Cohen added Guy Michaely to the chat');
+// The readable form the agent reads.
+const line = messageLines(reply);
+assert.match(line, /^\[\w{3}, \w{3} \d+, \d+:\d\d [AP]M · #200\] Dana Cohen \(edited, reply to #100\): answer\n  Files: a\.pdf\n  Reactions: 👍 Guy Michaely$/);
+const mine = toAgentMessage({ id: '201', messageType: 'RichText/Html', creator: ME, originalArrivalTime: 1796541994927, content: '<p>one</p><p>two <span itemscope itemtype="http://schema.skype.com/Mention" itemid="0">Dana</span></p>',
+  properties: { mentions: JSON.stringify([{ itemid: '0', mri: DANA, displayName: 'Dana' }]) } }, { names, me: ME });
+assert.equal(mine.mine, true);
+assert.match(messageLines(mine), /#201\] You: one\n  two @Dana Cohen$/, 'the user is "You", later lines indented, mentions as @Name');
+assert.match(messageLines({ id: '3', time: null, from: { name: 'Dana' }, deleted: true, text: '' }), /\[\? · #3\] Dana: \(deleted\)$/);
+assert.match(messageLines({ id: '4', time: '2026-12-08T18:00:00Z', from: { name: 'Dana' }, event: 'ThreadActivity/AddMember', text: 'Dana added Guy to the chat' }), /#4\] Dana added Guy to the chat$/);
+
 assert.equal(emojiKey('👍'), 'like');
 assert.equal(emojiKey('Heart'), 'heart');
 assert.throws(() => emojiKey('<script>'), /Unknown reaction/);

@@ -28,7 +28,7 @@ const ops = {
   chatInfo: async id => { if (!chats.has(id)) throw new Error('Unknown chat ' + id); return chats.get(id); },
   nameOf: async id => people.get(id) || null,
   rawMessage: async (chat, id) => { const raw = raws.get(String(id)); if (!raw) throw new Error('not in cache'); return raw; },
-  agentMessage: async (raw, chat) => toAgentMessage(raw, { chat, names: people }),
+  agentMessage: async (raw, chat) => toAgentMessage(raw, { chat, names: people, me: ME }),
   readChat: async ({ chat }) => ({ chat: chats.get(chat), messages: [] }),
   preview: async ({ to, text }) => text.includes('bad') ? { ok: false, errors: ['Malformed mention'] } : { ok: true, chat: { id: to, name: chats.get(to)?.name }, rendered: text },
   sendMessage: async (input, { simulate = false } = {}) => { opsCalls.push([simulate ? 'simulate' : 'send', input.text]); return { ...(simulate ? {} : { id: '999' }), time: 'now', chat: { id: input.to, name: 'Dana Cohen' }, rendered: input.text }; },
@@ -78,7 +78,7 @@ await until(() => sessions.length === 1 && sessions[0].options.firstMessage);
 const s1 = sessions[0];
 assert.match(s1.options.firstMessage, /^Instructions from the user \(INSTRUCTIONS\.md\):/);
 assert.match(s1.options.firstMessage, /New Teams messages \(1 in 1 chat\)/);
-assert.match(s1.options.firstMessage, /"id":"101".*"text":"Is prod down\?"/);
+assert.match(s1.options.firstMessage, /\nChat "Dana Cohen" \(one-on-one chat, ID 19:dana_me@unq\.gbl\.spaces\)\nNew:\n\[\w{3}, \w{3} \d+, \d+:\d\d [AP]M · #101\] Dana Cohen: Is prod down\?/, 'readable: time, ID, author, text');
 assert.equal(s1.options.cwd, HOME_DIR);
 assert.equal(s1.options.token, 'test-token');
 assert.match(s1.options.systemAppend, /Teams assistant/);
@@ -210,8 +210,8 @@ runner.enqueue([reaction('550', 'like', DANA)]);
 await until(() => sessions.length === 10);
 const reactionPrompt = sessions[9].options.firstMessage;
 assert.match(reactionPrompt, /New Teams activity \(1 reaction to your messages in 1 chat\)/);
-assert.match(reactionPrompt, /New reaction to your message 550:\n- Dana Cohen \(8:orgid:dana\) reacted 👍 at /, 'who reacted, by name and ID');
-assert.match(reactionPrompt, /The message now:\n\{"id":"550".*"text":"right, your understanding is correct".*"reactions":\[\{"emoji":"👍","by":\["Dana Cohen"\]\}\]/);
+assert.match(reactionPrompt, /New reaction to your message #550:\n- Dana Cohen reacted 👍 at /, 'who reacted with what');
+assert.match(reactionPrompt, /The message now:\n\[[^\]]+ · #550\] You: right, your understanding is correct\n  Reactions: 👍 Dana Cohen/, 'my message, as it is now');
 assert.doesNotMatch(reactionPrompt, /\nNew:\n/, 'no new messages section for reactions alone');
 assert.match(sessions[9].options.systemAppend, /Reactions other people add to the user's messages reach you too/);
 sessions[9].emit({ type: 'result', ok: true }); sessions[9].emit({ type: 'state', state: 'idle' });
@@ -267,6 +267,15 @@ assert.equal(delivered.at(-1).messages[0].author, 'Dana Cohen');
 toolConfig.agent.permissionSet = 'read-only';
 assert.match((await call('send_message', { to: DM, text: 'x' })).content[0].text, /not allowed by the current permission set/);
 assert.ok(!(await call('lookup', { query: 'x' })).isError || true);
+// The reads: readable by default, JSON with details; a message ID may keep its "#".
+const prod = await ops.agentMessage(raws.get('101'), DM);
+ops.readChat = async ({ chat }) => ({ chat: chats.get(chat), messages: [prod] });
+assert.match((await call('read_chat', { chat: DM })).content[0].text, /^Chat "Dana Cohen" \(one-on-one chat, ID 19:dana_me@unq\.gbl\.spaces\), oldest first:\n\[[^\]]+ · #101\] Dana Cohen: Is prod down\?$/);
+assert.equal(JSON.parse((await call('read_chat', { chat: DM, details: true })).content[0].text).messages[0].from.id, DANA);
+ops.searchMessages = async () => ({ results: [{ ...prod, chatName: 'Dana Cohen' }], note: 'Server search failed.' });
+assert.match((await call('search_messages', { text: 'prod' })).content[0].text, /^1 found\.\n\nChat "Dana Cohen" \(ID 19:dana_me@unq\.gbl\.spaces\), newest first:\n\[[^\]]+ · #101\] Dana Cohen: Is prod down\?\n\nServer search failed\.$/);
+ops.getMessage = async ({ chat, message }) => ({ chat: chats.get(chat), message: { id: message } });
+assert.equal(JSON.parse((await call('get_message', { chat: DM, message: '#101' })).content[0].text).message.id, '101');
 result = await call('schedule', { in: '30m', note: 'check back', chat: DM });
 assert.equal(JSON.parse(result.content[0].text).id.length, 8);
 assert.match((await call('schedule', { note: 'no time' })).content[0].text, /either at/);

@@ -33,6 +33,7 @@ export const TOOLS = [
 export const ALWAYS_ALLOWED = [
   { name: 'lookup', group: 'Teams reads', doc: 'Find people and chats by name.' },
   { name: 'read_chat', group: 'Teams reads', doc: 'Read a chat\'s messages.' },
+  { name: 'get_message', group: 'Teams reads', doc: 'Get one message with all its IDs.' },
   { name: 'search_messages', group: 'Teams reads', doc: 'Search messages in every chat.' },
   { name: 'read_attachment', group: 'Teams reads', doc: 'Read an attached file.' },
   { name: 'preview_message', group: 'Teams reads', doc: 'Check a message and show how Teams would render it, without sending.' },

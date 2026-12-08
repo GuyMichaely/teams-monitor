@@ -150,6 +150,16 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
 
   `text` is plain text, converted from Teams' HTML when read.
 
+- **Readable by default (user, December 8, 2026).** After the first live run, the user found the JSON hard to read and full of IDs. New messages, timer prompts, `read_chat` and `search_messages` now give one message per line, `[Tue, Dec 8, 1:38 PM · #1796755138320] Emma Ozer: text`:
+  - later lines of the text are indented;
+  - `(edited)` or `(reply to #id)` follows the name;
+  - files and reactions go on indented lines below;
+  - the user is "You", and mentions read as `@Name`;
+  - the chat's ID appears once, in its header line.
+  - People's IDs are left out. `lookup` finds them, and so does the new `get_message(chat, message)`, which returns one message in the JSON form above. `read_chat` and `search_messages` return JSON with `details: true`.
+  - Message IDs stay because the tools need them. A tool also accepts an ID written with its `#`.
+  - Measured on the first live prompt (Emma's chat, 11 messages): 1,806 characters instead of 3,559. The saving is small next to the ~22k tokens of Claude Code's prompt and tools that every session reads from the cache. Readability was the reason for the change.
+
 ### Reading
 
 - **Source (user):** Teams' local IndexedDB cache wherever it has the data. Teams' own web API, called from inside the Teams page, only for history older than the cache.
@@ -193,7 +203,7 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
 
 ### Mentions
 
-- **Reading (user, "the Slack way"):** a mention appears inline in `text` as `<@userId|Display Name>`.
+- **Reading (user, "the Slack way"):** a mention appears inline in `text` as `<@userId|Display Name>`. Since December 8, 2026 that is only the detailed form (`get_message`, `details: true`). The readable form shows `@Name`.
 - **Sending:** the agent writes `<@userId>` inline. Teams fills in the person's Teams name.
   - **The agent can't change the shown name (user).**
   - The reading form `<@userId|Name>` is accepted only when Name is exactly that person's Teams name, so mentions copied from a read still work. Any other label is refused.
@@ -269,8 +279,9 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
 | Tool | What it does |
 |---|---|
 | `lookup(query)` | People and chats by name. Returns their IDs, your one-on-one chat with each person, and the group chats you share. Replaces the earlier `who` and `list_chats`. |
-| `read_chat(chat, before?, after?, limit?)` | Messages from one chat, in the format above. |
-| `search_messages(text, chat?, from?, since?, until?)` | Searches every chat: the cache, then Teams' server search. |
+| `read_chat(chat, before?, after?, limit?, details?)` | Messages from one chat, readable (JSON with `details`). |
+| `get_message(chat, message)` | One message with all its IDs (added December 8, 2026). |
+| `search_messages(text, chat?, from?, since?, until?, details?)` | Searches every chat: the cache, then Teams' server search. |
 | `read_attachment(message, file)` | Gets an attached file's contents. |
 
 **Phone and PC log**
@@ -600,6 +611,19 @@ The user did each action once in the self-chat (`48:notes`) while a passive reco
 ### Later: a custom system prompt
 
 The user would like the system prompt customizable eventually (not now). Claude Code's own prompt and tools cost about 25k tokens per session.
+
+### Later: one session per chat (idea, December 8, 2026; not to be built yet)
+
+The user's idea: give each chat its own long-lived session, resumed when that chat gets new messages, to make more use of cache reads. Claude's notes:
+- **Today's sessions already share most of the cache.** Claude Code's prompt and tools (~22k tokens) are the same in every session, so they are cache reads. In the first live run, a session read about 40k tokens from the cache and wrote 3.8k. The per-chat part (instructions, memory, earlier messages) is about 1–4k tokens.
+- **What it would buy:** continuity. The agent would see its own earlier reasoning about that chat, such as "already alerted about this", instead of finding it through memory and `search_log`.
+- **What it would cost:**
+  - Claude's prompt cache lasts an hour (the agent's sessions use the 1-hour cache), so a chat quiet for longer pays to write its whole grown conversation again. That write costs more than reading a short fresh prompt.
+  - Sessions grow and need compacting.
+  - Several sessions can run at once, which brings parallel usage and conflicting edits to `MEMORY.md` and its git commits.
+  - Context across chats is lost, such as the same issue raised in a DM and a group chat.
+- **A cheaper way to get the continuity:** put the agent's own recent alerts and log entries about a chat into its block of the prompt.
+- **Before deciding:** compare cache reads and writes in `data/agent/usage.json` over a few days of real use.
 
 ## Implementation status (December 6, 2026)
 

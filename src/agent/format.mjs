@@ -1,8 +1,9 @@
 // The agent's message format (round 2) and the checks on what it sends.
 //
 // Reading: Teams' HTML becomes plain text; a mention reads `<@userId|Display Name>`,
-// "the Slack way". Messages are { id, chat, time, from: { id, name }, text, replyTo?,
-// mentions?, reactions, attachments, edited?, deleted?, event? }.
+// "the Slack way". Messages are { id, chat, time, from: { id, name }, mine?, text, replyTo?,
+// mentions?, reactions, attachments, edited?, deleted?, event? }. The agent reads them as
+// readable lines (messageLines) and gets this full form from get_message or details: true.
 //
 // Sending: the agent writes `<@userId>`; Teams shows the person's name. The reading
 // form is accepted only when the name is exactly that person's Teams name. Strict
@@ -137,11 +138,12 @@ function eventText(type, content, nameOf) {
   }
 }
 
-/** A cache or API message in the agent's format. names: Map user ID -> Teams name. */
-export function toAgentMessage(raw, { chat, names = new Map() } = {}) {
+/** A cache or API message in the agent's format (mine: true for the user's own). names: Map user ID -> Teams name. */
+export function toAgentMessage(raw, { chat, names = new Map(), me = null } = {}) {
   const f = rawFields(raw);
   const nameOf = id => names.get(id) || null;
   const message = { id: f.id, chat: chat ?? f.chat, time: f.time, from: { id: f.from, name: nameOf(f.from) || f.fromName || f.from } };
+  if (f.mine || (me && f.from === me)) message.mine = true;
   if (f.deleted) return { ...message, text: '', deleted: true, reactions: [], attachments: [] };
   if (/^(ThreadActivity|Event)\//.test(f.type) || /^RichText\/Media_Call/.test(f.type)) {
     return { ...message, text: eventText(f.type, f.content, nameOf), event: f.type, reactions: [], attachments: [] };
@@ -156,6 +158,33 @@ export function toAgentMessage(raw, { chat, names = new Map() } = {}) {
   if (f.edited) result.edited = f.edited;
   return result;
 }
+
+// ---- the readable form the agent reads (user request, December 8, 2026) -------------------
+// One message: "[Tue, Dec 8, 1:38 PM · #1796755138320] Emma Ozer: text", later lines of the
+// text indented, then its files and reactions. "You" is the user; mentions read @Name.
+// The details (user IDs, mention IDs, attachment IDs) are a get_message call away.
+
+export const shortTime = iso => {
+  const date = new Date(iso || NaN);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '?';
+};
+const readableMentions = text => String(text ?? '').replace(/<@([^<>|\s]+)\|([^<>]*)>/g, (_, id, name) => '@' + name);
+
+/** A message in the agent's format as readable lines. */
+export function messageLines(m) {
+  const who = m.mine ? 'You' : m.from?.name || m.from?.id || 'Someone';
+  const head = `[${shortTime(m.time)} · #${m.id}]`;
+  if (m.deleted) return `${head} ${who}: (deleted)`;
+  if (m.event) return `${head} ${m.text}`;
+  const notes = [m.edited && 'edited', m.replyTo && `reply to #${m.replyTo}`, m.preview && 'search preview, may be cut short'].filter(Boolean);
+  const lines = [`${head} ${who}${notes.length ? ` (${notes.join(', ')})` : ''}: ${readableMentions(m.text).replace(/\n/g, '\n  ')}`];
+  if (m.attachments?.length) lines.push(`  Files: ${m.attachments.map(a => a.name).join(', ')}`);
+  if (m.reactions?.length) lines.push(`  Reactions: ${m.reactions.map(r => `${r.emoji} ${r.by.join(', ')}`).join('; ')}`);
+  return lines.join('\n');
+}
+
+/** A chat's header line. kindLabel: "group chat" and so on. */
+export const chatHeader = (chat, kindLabel) => `Chat "${chat.name}" (${kindLabel ? kindLabel + ', ' : ''}ID ${chat.id})`;
 
 const MENTION = /<@([^<>|\s]+)(?:\|([^<>]*))?>/g;
 

@@ -6,10 +6,11 @@
 // minus anything only a real call creates, but changes nothing; the agent isn't told.
 
 import { z } from 'zod';
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import { createSdkMcpServer, tool as sdkTool } from '@anthropic-ai/claude-agent-sdk';
 import { MCP_SERVER, currentSet, decide, isWrite } from './catalog.mjs';
 import { agentSettings } from './settings.mjs';
-import { OpError } from './teams-ops.mjs';
+import { OpError, chatLabel } from './teams-ops.mjs';
+import { chatHeader, messageLines } from './format.mjs';
 import { searchLog } from './log-search.mjs';
 import { askUser } from './requests.mjs';
 
@@ -17,6 +18,22 @@ const ok = value => ({ content: [{ type: 'text', text: typeof value === 'string'
 const fail = message => ({ content: [{ type: 'text', text: message }], isError: true });
 const errorText = error => error instanceof OpError || error?.name === 'TeamsApiError' || error instanceof Error ? error.message : String(error);
 const minutes = n => `${n} minute${n === 1 ? '' : 's'}`;
+
+// Messages read as "#1796755138320"; a message ID given with its "#" is the same ID.
+const unhash = value => typeof value === 'string' ? (/^#\d+$/.test(value) ? value.slice(1) : value)
+  : Array.isArray(value) ? value.map(unhash) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, unhash(v)])) : value;
+const tool = (name, description, schema, handler) => sdkTool(name, description, schema, (input, extra) => handler(unhash(input), extra));
+
+/** read_chat's result as readable lines. */
+export const chatText = ({ chat, messages }) => [chatHeader(chat, chatLabel(chat.kind)) + (messages.length ? ', oldest first:' : ': no messages.'), ...messages.map(messageLines)].join('\n');
+
+/** search_messages' result as readable lines, by chat (the chat with the newest hit first). */
+export function searchText({ results, note }) {
+  const byChat = new Map();
+  for (const m of results) (byChat.get(m.chat) || byChat.set(m.chat, { chat: { id: m.chat, name: m.chatName || m.chat }, messages: [] }).get(m.chat)).messages.push(m);
+  const parts = [...byChat.values()].map(({ chat, messages }) => [chatHeader(chat) + ', newest first:', ...messages.map(messageLines)].join('\n'));
+  return [results.length ? `${results.length} found.` : 'Nothing found.', ...parts, ...(note ? [note] : [])].join('\n\n');
+}
 
 const messageRef = z.object({ chat: z.string().describe('Chat ID'), id: z.string().describe('Message ID') });
 const approvalTimeout = z.number().int().min(1).max(1440).optional()
@@ -96,14 +113,19 @@ export function buildAgentTools(ctx) {
     tool('lookup', 'Find people and chats by name. Returns their IDs, your one-on-one chat with each person, and the group chats you share. Every other tool takes IDs.',
       { query: z.string().describe('A name or part of one') },
       always(({ query }) => ops.lookup(query))),
-    tool('read_chat', 'Read messages of one chat, oldest first. Teams\' local cache first, then Teams itself for older history.',
+    tool('read_chat', 'Read messages of one chat, oldest first, in the form new messages reach you. Teams\' local cache first, then Teams itself for older history. details: true gives JSON with every message\'s user, mention and attachment IDs.',
       { chat: z.string().describe('Chat ID'), before: z.string().optional().describe('Only messages before this ISO time'),
-        after: z.string().optional().describe('Only messages after this ISO time'), limit: z.number().int().min(1).max(200).optional().describe('How many, newest (default 30)') },
-      always(input => ops.readChat(input))),
-    tool('search_messages', 'Search messages in every chat (Teams\' local cache, then Teams\' server search). All words must match.',
+        after: z.string().optional().describe('Only messages after this ISO time'), limit: z.number().int().min(1).max(200).optional().describe('How many, newest (default 30)'),
+        details: z.boolean().optional() },
+      always(async ({ details, ...input }) => { const result = await ops.readChat(input); return details ? result : chatText(result); })),
+    tool('get_message', 'One message with all its details as JSON: its author\'s user ID, the mentioned people\'s IDs, attachment IDs, the message it replies to.',
+      { chat: z.string().describe('Chat ID'), message: z.string().describe('Message ID') },
+      always(input => ops.getMessage(input))),
+    tool('search_messages', 'Search messages in every chat (Teams\' local cache, then Teams\' server search). All words must match. details: true gives JSON.',
       { text: z.string().optional(), chat: z.string().optional().describe('Only this chat ID'), from: z.string().optional().describe('Only from this user ID'),
-        since: z.string().optional().describe('ISO time'), until: z.string().optional().describe('ISO time'), limit: z.number().int().min(1).max(50).optional() },
-      always(input => ops.searchMessages(input))),
+        since: z.string().optional().describe('ISO time'), until: z.string().optional().describe('ISO time'), limit: z.number().int().min(1).max(50).optional(),
+        details: z.boolean().optional() },
+      always(async ({ details, ...input }) => { const result = await ops.searchMessages(input); return details ? result : searchText(result); })),
     tool('read_attachment', 'Get an attached file: saved in your home folder under attachments/, with its text when it is a small text file.',
       { chat: z.string(), message: z.string().describe('Message ID'), file: z.string().describe('Attachment ID (or file name) from the message') },
       always(input => ops.readAttachment(input))),

@@ -60,7 +60,7 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
     return chat;
   }
 
-  const agentMessage = async (raw, chatId) => toAgentMessage(raw, { chat: chatId, names: (await directory()).people });
+  const agentMessage = async (raw, chatId) => { const dir = await directory(); return toAgentMessage(raw, { chat: chatId, names: dir.people, me: dir.me }); };
 
   async function rawMessage(chatId, messageId) {
     const raw = await cache('message', { chat: chatId, id: String(messageId) });
@@ -182,6 +182,15 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
       const messages = [];
       for (const raw of raws) messages.push(await agentMessage(raw, chat.id));
       return { chat: { id: chat.id, name: chat.name, kind: chat.kind }, messages };
+    },
+
+    /** One message with all its details; Teams itself when the cache doesn't have it. */
+    async getMessage({ chat: chatId, message: messageId }) {
+      const chat = await chatInfo(chatId);
+      let raw = await cache('message', { chat: chat.id, id: String(messageId) });
+      if (!raw && api) raw = await api.message(chat.id, String(messageId)).catch(() => null);
+      if (!raw) throw new OpError(`Message ${messageId} isn't in chat ${chat.name}.`);
+      return { chat: { id: chat.id, name: chat.name, kind: chat.kind }, message: await agentMessage(raw, chat.id) };
     },
 
     async searchMessages({ text = '', chat = null, from = null, since = null, until = null, limit = 20 }) {
