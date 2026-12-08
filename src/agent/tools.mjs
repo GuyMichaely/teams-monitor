@@ -121,6 +121,15 @@ export function buildAgentTools(ctx) {
     tool('get_message', 'One message with all its details as JSON: its author\'s user ID, the mentioned people\'s IDs, attachment IDs, the message it replies to.',
       { chat: z.string().describe('Chat ID'), message: z.string().describe('Message ID') },
       always(input => ops.getMessage(input))),
+    tool('view_image', 'Look at a picture in a message: "[image 2]" in its text is image 2. The pictures in new messages (and in your messages that get new reactions) are already shown to you.',
+      { chat: z.string().describe('Chat ID'), message: z.string().describe('Message ID'), image: z.number().int().min(1).optional().describe('Which picture (default 1)') },
+      async input => {
+        try {
+          const picture = await ops.viewImage(input);
+          return { content: [{ type: 'text', text: `Picture ${picture.n} of ${picture.of} in message #${picture.message} (chat "${picture.chat.name}"):` },
+            { type: 'image', data: picture.data, mimeType: picture.mediaType }] };
+        } catch (error) { return fail(errorText(error)); }
+      }),
     tool('search_messages', 'Search messages in every chat (Teams\' local cache, then Teams\' server search). All words must match. details: true gives JSON.',
       { text: z.string().optional(), chat: z.string().optional().describe('Only this chat ID'), from: z.string().optional().describe('Only from this user ID'),
         since: z.string().optional().describe('ISO time'), until: z.string().optional().describe('ISO time'), limit: z.number().int().min(1).max(50).optional(),

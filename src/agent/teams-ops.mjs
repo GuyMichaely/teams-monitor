@@ -8,7 +8,7 @@ import { basename, extname, isAbsolute, join, relative, resolve } from 'node:pat
 import { chatKind, normalize } from '../rules.mjs';
 import { readChatList } from '../chat-list.mjs';
 import { cacheQuery } from './teams-cache.mjs';
-import { composeMessage, emojiKey, toAgentMessage } from './format.mjs';
+import { composeMessage, emojiKey, imagesOf, toAgentMessage } from './format.mjs';
 import { HOME_DIR } from './paths.mjs';
 
 const kindOf = chatKind;
@@ -16,6 +16,9 @@ const KIND_LABEL = { dm: 'one-on-one chat', group: 'group chat', meeting: 'meeti
 export const chatLabel = kind => KIND_LABEL[kind] || 'chat';
 const TEXT_TYPES = /^(text\/|application\/(json|xml|javascript|x-yaml|yaml|csv))/;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+// What Claude takes: these types, up to 5 MB once base64-encoded.
+const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+const MAX_IMAGE_BYTES = 3_700_000;
 
 export class OpError extends Error {}
 
@@ -62,10 +65,21 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
 
   const agentMessage = async (raw, chatId) => { const dir = await directory(); return toAgentMessage(raw, { chat: chatId, names: dir.people, me: dir.me }); };
 
+  /** A message from Teams' cache, or Teams itself when the cache doesn't have it (yet). */
   async function rawMessage(chatId, messageId) {
-    const raw = await cache('message', { chat: chatId, id: String(messageId) });
-    if (!raw) throw new OpError(`Message ${messageId} isn't in chat ${chatId} (or not in Teams' local cache).`);
+    let raw = await cache('message', { chat: chatId, id: String(messageId) });
+    if (!raw && api) raw = await api.message(chatId, String(messageId)).catch(() => null);
+    if (!raw) throw new OpError(`Message ${messageId} isn't in chat ${chatId}.`);
     return raw;
+  }
+
+  /** A picture from a message, ready for Claude: { mediaType, data } (base64). */
+  async function fetchImage(src) {
+    if (!api) throw new OpError('Teams\' web services aren\'t available.');
+    const { bytes, type } = await api.image(src);
+    if (!IMAGE_TYPES.has(type)) throw new OpError(`The picture is ${type || 'of an unknown type'}, which can't be shown.`);
+    if (bytes.length > MAX_IMAGE_BYTES) throw new OpError(`The picture is too large to show (${Math.round(bytes.length / 1024)} KB).`);
+    return { mediaType: type, data: Buffer.from(bytes).toString('base64') };
   }
 
   // Resolve "to": a chat ID, or a list of people (an existing chat with exactly them, or a new one).
@@ -137,6 +151,7 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
     nameOf,
     agentMessage,
     rawMessage,
+    fetchImage,
 
     async lookup(query) {
       const dir = await directory(true);
@@ -187,10 +202,16 @@ export function createTeamsOps({ api, auth, cache = cacheQuery, homeDir = HOME_D
     /** One message with all its details; Teams itself when the cache doesn't have it. */
     async getMessage({ chat: chatId, message: messageId }) {
       const chat = await chatInfo(chatId);
-      let raw = await cache('message', { chat: chat.id, id: String(messageId) });
-      if (!raw && api) raw = await api.message(chat.id, String(messageId)).catch(() => null);
-      if (!raw) throw new OpError(`Message ${messageId} isn't in chat ${chat.name}.`);
-      return { chat: { id: chat.id, name: chat.name, kind: chat.kind }, message: await agentMessage(raw, chat.id) };
+      return { chat: { id: chat.id, name: chat.name, kind: chat.kind }, message: await agentMessage(await rawMessage(chat.id, messageId), chat.id) };
+    },
+
+    /** Picture n of a message: { chat, message, n, of, mediaType, data }. */
+    async viewImage({ chat: chatId, message: messageId, image = 1 }) {
+      const chat = await chatInfo(chatId);
+      const images = imagesOf(await rawMessage(chat.id, messageId));
+      const n = Number(image) || 1;
+      if (!images[n - 1]) throw new OpError(`Message ${messageId} has ${images.length ? `${images.length} picture${images.length === 1 ? '' : 's'}` : 'no pictures'}.`);
+      return { chat: { id: chat.id, name: chat.name }, message: String(messageId), n, of: images.length, ...await fetchImage(images[n - 1].src) };
     },
 
     async searchMessages({ text = '', chat = null, from = null, since = null, until = null, limit = 20 }) {

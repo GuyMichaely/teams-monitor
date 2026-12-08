@@ -29,7 +29,7 @@ import { createTimers, cancelAllTimers } from './timers.mjs';
 import { askUser, cancelAllRequests } from './requests.mjs';
 import { batchText, sessionIntro, systemPrompt, timerText } from './prompt.mjs';
 import { chatLabel } from './teams-ops.mjs';
-import { EMOJI } from './format.mjs';
+import { EMOJI, imagesOf } from './format.mjs';
 import { monitorMessage } from '../teams-messages.mjs';
 
 const USAGE_FILE = join(AGENT_DIR, 'usage.json');
@@ -175,10 +175,13 @@ export function createRunner(deps) {
     for (const item of items) (byChat.get(item.chat.id) || byChat.set(item.chat.id, { chat: item.chat, items: [] }).get(item.chat.id)).items.push(item);
     const blocks = [];
     for (const { chat, items: chatItems } of byChat.values()) {
-      const fresh = [];
+      const fresh = [], pictures = [];
       for (const item of chatItems.filter(item => item.kind !== 'reaction')) {
-        try { fresh.push(await ops.agentMessage(await ops.rawMessage(chat.id, item.message.id), chat.id)); }
-        catch { fresh.push(domMessage(item)); } // not in the cache yet: what the monitor read from Teams
+        try {
+          const raw = await ops.rawMessage(chat.id, item.message.id), message = await ops.agentMessage(raw, chat.id);
+          fresh.push(message);
+          if (message.images?.length) pictures.push({ message, images: imagesOf(raw) });
+        } catch { fresh.push(domMessage(item)); } // Teams can't give it now: what the monitor read
       }
       fresh.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
       // Reactions to my messages: each message once, as Teams has it now (with all its
@@ -186,7 +189,11 @@ export function createRunner(deps) {
       const reacted = new Map();
       for (const item of chatItems.filter(item => item.kind === 'reaction')) {
         const id = String(item.raw.id);
-        if (!reacted.has(id)) reacted.set(id, { message: await ops.agentMessage(item.raw, chat.id), by: [] });
+        if (!reacted.has(id)) {
+          const message = await ops.agentMessage(item.raw, chat.id);
+          reacted.set(id, { message, by: [] });
+          if (message.images?.length) pictures.push({ message, images: imagesOf(item.raw) });
+        }
         const name = item.reaction.by.name || await ops.nameOf(item.reaction.by.id).catch(() => null);
         reacted.get(id).by.push({ id: item.reaction.by.id, name: name || item.reaction.by.id, emoji: EMOJI[item.reaction.key] || item.reaction.key, time: item.reaction.time });
       }
@@ -201,9 +208,31 @@ export function createRunner(deps) {
           earlier = (await ops.readChat({ chat: chat.id, before: first, limit: count + shown.length, cacheOnly: true })).messages.filter(m => !ids.has(String(m.id))).slice(-count);
         } catch { earlier = []; }
       }
-      blocks.push({ chat: { ...chat, label: chatLabel(chat.kind) }, earlier, fresh, reactions });
+      blocks.push({ chat: { ...chat, label: chatLabel(chat.kind) }, earlier, fresh, reactions, pictures });
     }
     return blocks;
+  }
+
+  // The pictures of new and reacted-to messages go into the prompt itself (user, December 8,
+  // 2026: all of them); others are a view_image call away. Returns the message content
+  // (text alone when there are none) and the labels for the transcript.
+  async function withPictures(text, blocks) {
+    const content = [], labels = [];
+    for (const block of blocks) for (const { message, images } of block.pictures || []) {
+      for (let i = 0; i < images.length; i++) {
+        const label = `Picture ${i + 1} of ${images.length} in message #${message.id} (${message.mine ? 'you' : message.from?.name || 'someone'}, chat "${block.chat.name}")`;
+        try {
+          const picture = await ops.fetchImage(images[i].src);
+          content.push({ type: 'text', text: label + ':' }, { type: 'image', source: { type: 'base64', media_type: picture.mediaType, data: picture.data } });
+          labels.push(label);
+        } catch (error) {
+          const failed = `${label} couldn't be loaded: ${errorText(error)}`;
+          content.push({ type: 'text', text: failed });
+          labels.push(failed);
+        }
+      }
+    }
+    return { content: content.length ? [{ type: 'text', text }, ...content] : text, labels };
   }
 
   async function timerPrompt(timer, late) {
@@ -288,17 +317,19 @@ export function createRunner(deps) {
       current.waiting = on => { current.waitingCount += on ? 1 : -1; if (!on && current.phase === 'waiting') { current.phase = 'tool'; current.phaseSince = now(); } else if (on) { current.phase = 'waiting'; current.phaseSince = now(); } touch(); };
       log({ kind: 'agent_session_started', sessionId: current.id, messages: items.length, timers: dueTimers.map(t => t.id), attempt, dryRun: s.dryRun, set: set.name });
       const parts = [sessionIntro({ instructions: readHomeFile(INSTRUCTIONS, homeDir), memory: readHomeFile(MEMORY, homeDir) })];
-      if (items.length) parts.push(batchText(await blocksFor(items), { now: now() }));
+      const blocks = items.length ? await blocksFor(items) : [];
+      if (items.length) parts.push(batchText(blocks, { now: now() }));
       for (const timer of dueTimers) parts.push(await timerPrompt(timer, timer.late));
       const text = parts.join('\n\n');
-      transcript.append({ type: 'prompt', text });
+      const { content, labels } = await withPictures(text, blocks);
+      transcript.append({ type: 'prompt', text, ...(labels.length ? { pictures: labels } : {}) });
       const dir = await ops.directory().catch(() => ({ me: null, people: new Map() }));
       const tools = await createTools({ ops, timers, config: getConfig, log, deliver: alert => deps.deliverAgentAlert(alert, getConfig()),
         session: { id: current.id, waiting: (on, request) => { current.waiting(on); if (on) transcript.append({ type: request?.kind === 'question' ? 'question' : 'approval', tool: request?.tool, input: request?.input, preview: request?.preview, question: request?.question, options: request?.options }); } } });
       if (stopped || current.finished) return;
       current.handle = await startSession({ cwd: homeDir, configDir: CLAUDE_CONFIG_DIR, token: token(), model: s.model, effort: s.effort,
         systemAppend: systemPrompt({ me: dir.me, myName: dir.people?.get?.(dir.me) || deps.myName?.() || null }), mcpServer: tools,
-        policy: policyFor(current), onEvent: event => onEvent(current, event), firstMessage: text });
+        policy: policyFor(current), onEvent: event => onEvent(current, event), firstMessage: content });
       current.phase = 'api'; current.phaseSince = now();
       current.handle.done.then(result => finish(current, result), error => finish(current, { ok: false, error: errorText(error), errorKind: 'other' }));
     } catch (error) {
@@ -391,13 +422,15 @@ export function createRunner(deps) {
 
   async function feed(current, items, dueTimers) {
     const parts = [];
-    if (items.length) parts.push(batchText(await blocksFor(items), { now: now(), more: true }));
+    const blocks = items.length ? await blocksFor(items) : [];
+    if (items.length) parts.push(batchText(blocks, { now: now(), more: true }));
     for (const timer of dueTimers) parts.push(await timerPrompt(timer, timer.late));
     if (current.finished || current.closing) { queue.push(...items); for (const timer of dueTimers) pendingTimers.push(timer); maybeStartTimers(); maybeStart(); return; }
     current.items.push(...items); current.timers.push(...dueTimers);
     const text = parts.join('\n\n');
-    current.transcript.append({ type: 'prompt', text });
-    if (!current.handle?.send(text)) { queue.push(...items); for (const timer of dueTimers) pendingTimers.push(timer); return; }
+    const { content, labels } = await withPictures(text, blocks);
+    current.transcript.append({ type: 'prompt', text, ...(labels.length ? { pictures: labels } : {}) });
+    if (!current.handle?.send(content)) { queue.push(...items); for (const timer of dueTimers) pendingTimers.push(timer); return; }
     clearTimeout(current.idleTimer); current.idleTimer = null;
     if (current.phase === 'idle') { current.phase = 'api'; current.phaseSince = now(); }
     touch();

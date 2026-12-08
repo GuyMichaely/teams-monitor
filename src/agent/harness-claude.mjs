@@ -46,7 +46,8 @@ export function startClaudeSession({ cwd, configDir, token, model, effort, syste
   const queue = [], waiters = [];
   let ended = false, lastResult = null, failure = null, lastApiError = null;
   const stderr = [];
-  const userMessage = text => ({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' });
+  // content: text, or content blocks (text and the pictures of new messages).
+  const userMessage = content => ({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' });
   const input = { [Symbol.asyncIterator]: () => ({ next: () => queue.length ? Promise.resolve({ value: queue.shift(), done: false })
     : ended ? Promise.resolve({ value: undefined, done: true }) : new Promise(resolve => waiters.push(resolve)) }) };
   const push = message => { const waiter = waiters.shift(); waiter ? waiter({ value: message, done: false }) : queue.push(message); };
@@ -125,7 +126,7 @@ export function startClaudeSession({ cwd, configDir, token, model, effort, syste
   })();
 
   return {
-    send: text => { if (!ended) push(userMessage(text)); return !ended; },
+    send: content => { if (!ended) push(userMessage(content)); return !ended; },
     pending: () => queue.length,
     interrupt: () => q.interrupt().catch(() => {}),
     close: () => end(),

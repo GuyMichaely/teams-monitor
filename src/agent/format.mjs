@@ -77,6 +77,7 @@ export function htmlToText(html, mentionEntries = [], names = new Map()) {
   // Line breaks in HTML source are just spaces; paragraphs and <br> make the lines.
   let source = String(html ?? '').replace(/\r?\n/g, ' ');
   let replyTo = null;
+  const images = [];
   // A reply quotes its message in a Reply blockquote; the quote itself is left out.
   source = source.replace(/<blockquote[^>]*itemtype="http:\/\/schema\.skype\.com\/Reply"[^>]*itemid="([^"]*)"[^>]*>[\s\S]*?<\/blockquote>/gi, (_, id) => { replyTo ||= id; return ''; });
   const byItem = new Map(mentionEntries.map(entry => [String(entry.itemid ?? entry.itemId ?? ''), entry]));
@@ -101,8 +102,13 @@ export function htmlToText(html, mentionEntries = [], names = new Map()) {
   });
   let text = source
     .replace(/<img[^>]*itemtype="http:\/\/schema\.skype\.com\/Emoji"[^>]*alt="([^"]*)"[^>]*>/gi, (_, alt) => decodeEntities(alt))
-    .replace(/<img[^>]*alt="([^"]*)"[^>]*>/gi, (_, alt) => `[image${alt ? ': ' + decodeEntities(alt) : ''}]`)
-    .replace(/<img[^>]*>/gi, '[image]')
+    // Pictures are numbered in the text; the agent sees new messages' pictures and fetches others (view_image).
+    .replace(/<img[^>]*>/gi, tag => {
+      const attr = name => decodeEntities(tag.match(new RegExp(`\\s${name}="([^"]*)"`, 'i'))?.[1] || '');
+      images.push({ src: attr('src'), width: Number(attr('width')) || null, height: Number(attr('height')) || null });
+      const alt = attr('alt').trim();
+      return `[image ${images.length}${alt && alt.toLowerCase() !== 'image' ? ': ' + alt : ''}]`;
+    })
     .replace(/<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href, inner) => {
       const url = decodeEntities(href), label = decodeEntities(inner.replace(/<[^>]+>/g, '')).trim();
       const bare = value => value.replace(/^https?:\/\//i, '').replace(/\/$/, '').toLowerCase();
@@ -116,7 +122,14 @@ export function htmlToText(html, mentionEntries = [], names = new Map()) {
     .replace(/<[^>]+>/g, '');
   text = decodeEntities(text).replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   text = text.replace(/\u0000([^|\u0001]+)\|([^\u0001]*)\u0001/g, (_, id, name) => `<@${id}|${name}>`);
-  return { text, replyTo, mentions: [...mentions].map(([id, name]) => ({ id, name })) };
+  return { text, replyTo, mentions: [...mentions].map(([id, name]) => ({ id, name })), images };
+}
+
+/** The pictures in a cache or API message, in the order the text numbers them: [{ src, width, height }]. */
+export function imagesOf(raw) {
+  const f = rawFields(raw);
+  if (f.deleted || f.type === 'Text' || /^(ThreadActivity|Event)\//.test(f.type)) return [];
+  return htmlToText(f.content, f.mentions).images;
 }
 
 // System messages: XML such as <addmember><initiator>8:…</initiator><target>8:…</target></addmember>.
@@ -148,13 +161,14 @@ export function toAgentMessage(raw, { chat, names = new Map(), me = null } = {})
   if (/^(ThreadActivity|Event)\//.test(f.type) || /^RichText\/Media_Call/.test(f.type)) {
     return { ...message, text: eventText(f.type, f.content, nameOf), event: f.type, reactions: [], attachments: [] };
   }
-  const { text, replyTo, mentions } = htmlToText(f.type === 'Text' ? escapeHtml(f.content).replace(/\n/g, '<br>') : f.content, f.mentions, names);
+  const { text, replyTo, mentions, images } = htmlToText(f.type === 'Text' ? escapeHtml(f.content).replace(/\n/g, '<br>') : f.content, f.mentions, names);
   const reactions = f.emotions.filter(e => e?.key && Array.isArray(e.users) && e.users.length)
     .map(e => ({ emoji: EMOJI[e.key] || e.key, by: e.users.map(u => nameOf(u.mri) || u.mri) }));
   const attachments = f.files.filter(file => file && (file.itemid || file.id)).map(file => ({ id: String(file.itemid || file.id), name: file.fileName || file.title || 'file' }));
   const result = { ...message, text: f.type === 'RichText/Media_Card' && !text ? '[card]' : text, reactions, attachments };
   if (replyTo || f.quoted[0]?.messageId) result.replyTo = String(replyTo || f.quoted[0].messageId);
   if (mentions.length) result.mentions = mentions;
+  if (images.length) result.images = images.map((image, i) => ({ n: i + 1, ...(image.width && image.height ? { width: image.width, height: image.height } : {}) }));
   if (f.edited) result.edited = f.edited;
   return result;
 }

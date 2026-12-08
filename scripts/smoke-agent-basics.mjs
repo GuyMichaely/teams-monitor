@@ -7,7 +7,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STARTER_SETS, currentSet, decide, validateSets, mcpName } from '../src/agent/catalog.mjs';
 import { agentSettings, validateAgent } from '../src/agent/settings.mjs';
-import { composeMessage, emojiKey, htmlToText, messageLines, toAgentMessage } from '../src/agent/format.mjs';
+import { composeMessage, emojiKey, htmlToText, imagesOf, messageLines, toAgentMessage } from '../src/agent/format.mjs';
+import { createTeamsApi } from '../src/teams-api.mjs';
 import { createTimers, cancelAllTimers, makeTimer, parseAt, parseDuration, readHandover, readTimers, requestTimerCancel } from '../src/agent/timers.mjs';
 import { answerRequest, askUser, cancelAllRequests, pendingRequests } from '../src/agent/requests.mjs';
 import { listTranscripts, readTranscript, startTranscript } from '../src/agent/transcript.mjs';
@@ -64,6 +65,20 @@ assert.ok(reply.edited);
 assert.equal(toAgentMessage({ id: '1', messageType: 'RichText/Html', content: '', properties: { deletetime: '5' } }).deleted, true);
 assert.equal(toAgentMessage({ id: '2', messageType: 'ThreadActivity/AddMember', content: `<addmember><initiator>${DANA}</initiator><target>${ME}</target></addmember>` }, { names }).text,
   'Dana Cohen added Guy Michaely to the chat');
+// Pictures are numbered in the text, emoji aren't pictures, and quoted replies' pictures don't count.
+const AMS = name => `https://us-api.asm.skype.com/v1/objects/${name}/views/imgo`;
+const pictured = { id: '300', messageType: 'RichText/Html', creator: DANA, originalArrivalTime: 1796541994927,
+  content: `<blockquote itemscope itemtype="http://schema.skype.com/Reply" itemid="9"><img src="${AMS('0-quoted')}"></blockquote><p>see <img src="${AMS('0-one')}" itemtype="http://schema.skype.com/AMSImage" width="922" height="158" alt="image"> <img itemtype="http://schema.skype.com/Emoji" alt="🙂" src="e.png"> and <img src="${AMS('0-two')}" alt="Q3 chart"></p>` };
+const pic = toAgentMessage(pictured, { names });
+assert.equal(pic.text, 'see [image 1] 🙂 and [image 2: Q3 chart]');
+assert.deepEqual(pic.images, [{ n: 1, width: 922, height: 158 }, { n: 2 }]);
+assert.deepEqual(imagesOf(pictured).map(image => image.src), [AMS('0-one'), AMS('0-two')], 'the same numbering as the text');
+assert.deepEqual(imagesOf({ id: '1', messageType: 'Text', content: '<img src="x">' }), [], 'plain text has no pictures');
+// The sign-in only ever goes to Teams' media service.
+const imageApi = createTeamsApi({ auth: { get: () => { throw new Error('no token should be asked for'); } } });
+await assert.rejects(imageApi.image('https://evil.test/v1/objects/0-one/views/imgo'), /isn't stored in Teams/);
+await assert.rejects(imageApi.image('https://us-api.asm.skype.com.evil.test/v1/objects/0-one/views/imgo'), /isn't stored in Teams/);
+
 // The readable form the agent reads.
 const line = messageLines(reply);
 assert.match(line, /^\[\w{3}, \w{3} \d+, \d+:\d\d [AP]M · #200\] Dana Cohen \(edited, reply to #100\): answer\n  Files: a\.pdf\n  Reactions: 👍 Guy Michaely$/);

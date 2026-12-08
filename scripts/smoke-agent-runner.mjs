@@ -30,6 +30,7 @@ const ops = {
   rawMessage: async (chat, id) => { const raw = raws.get(String(id)); if (!raw) throw new Error('not in cache'); return raw; },
   agentMessage: async (raw, chat) => toAgentMessage(raw, { chat, names: people, me: ME }),
   readChat: async ({ chat }) => ({ chat: chats.get(chat), messages: [] }),
+  fetchImage: async src => { if (src.includes('gone')) throw new Error('Teams refused the picture (HTTP 404)'); return { mediaType: 'image/png', data: btoa(src.match(/0-(\w+)/)[1]) }; },
   preview: async ({ to, text }) => text.includes('bad') ? { ok: false, errors: ['Malformed mention'] } : { ok: true, chat: { id: to, name: chats.get(to)?.name }, rendered: text },
   sendMessage: async (input, { simulate = false } = {}) => { opsCalls.push([simulate ? 'simulate' : 'send', input.text]); return { ...(simulate ? {} : { id: '999' }), time: 'now', chat: { id: input.to, name: 'Dana Cohen' }, rendered: input.text }; },
   markRead: async (input, { simulate = false } = {}) => { opsCalls.push([simulate ? 'simulate' : 'markRead', input.read]); return { chat: { id: input.chat }, read: input.read }; },
@@ -84,9 +85,17 @@ assert.equal(s1.options.token, 'test-token');
 assert.match(s1.options.systemAppend, /Teams assistant/);
 s1.emit({ type: 'state', state: 'running' });
 // ---- 2. a message arriving mid-session goes into the same session ---------------------------------------
-runner.enqueue([item('102', 'Also, lunch?', { chat: GROUP })]);
+// Its pictures go into the prompt itself; one that can't be loaded is said so.
+const picture = name => `<img src="https://us-api.asm.skype.com/v1/objects/${name}/views/imgo" itemtype="http://schema.skype.com/AMSImage" alt="image">`;
+runner.enqueue([item('102', `Also, lunch? ${picture('0-menu')}${picture('0-gone')}`, { chat: GROUP })]);
 await until(() => s1.sent.length === 1);
-assert.match(s1.sent[0], /^More new Teams messages arrived \(1 in 1 chat\)/);
+const [batch, ...pictureBlocks] = s1.sent[0];
+assert.match(batch.text, /^More new Teams messages arrived \(1 in 1 chat\)[\s\S]*#102\] Dana Cohen: Also, lunch\? \[image 1\]\[image 2\]$/);
+assert.deepEqual(pictureBlocks, [
+  { type: 'text', text: 'Picture 1 of 2 in message #102 (Dana Cohen, chat "Team"):' },
+  { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'bWVudQ==' } },
+  { type: 'text', text: 'Picture 2 of 2 in message #102 (Dana Cohen, chat "Team") couldn\'t be loaded: Teams refused the picture (HTTP 404)' },
+]);
 assert.equal(sessions.length, 1);
 s1.emit({ type: 'tool_call', id: 't1', name: 'mcp__tm__notify', input: { title: 'Prod' } });
 s1.emit({ type: 'tool_start', id: 't1', name: 'mcp__tm__notify' });
@@ -276,6 +285,11 @@ ops.searchMessages = async () => ({ results: [{ ...prod, chatName: 'Dana Cohen' 
 assert.match((await call('search_messages', { text: 'prod' })).content[0].text, /^1 found\.\n\nChat "Dana Cohen" \(ID 19:dana_me@unq\.gbl\.spaces\), newest first:\n\[[^\]]+ · #101\] Dana Cohen: Is prod down\?\n\nServer search failed\.$/);
 ops.getMessage = async ({ chat, message }) => ({ chat: chats.get(chat), message: { id: message } });
 assert.equal(JSON.parse((await call('get_message', { chat: DM, message: '#101' })).content[0].text).message.id, '101');
+ops.viewImage = async ({ chat, message, image }) => ({ chat: chats.get(chat), message, n: image, of: 2, mediaType: 'image/jpeg', data: 'AAAA' });
+assert.deepEqual((await call('view_image', { chat: DM, message: '#101', image: 2 })).content,
+  [{ type: 'text', text: 'Picture 2 of 2 in message #101 (chat "Dana Cohen"):' }, { type: 'image', data: 'AAAA', mimeType: 'image/jpeg' }]);
+ops.viewImage = async () => { throw new Error('Message 101 has no pictures.'); };
+assert.equal((await call('view_image', { chat: DM, message: '101' })).isError, true);
 result = await call('schedule', { in: '30m', note: 'check back', chat: DM });
 assert.equal(JSON.parse(result.content[0].text).id.length, 8);
 assert.match((await call('schedule', { note: 'no time' })).content[0].text, /either at/);

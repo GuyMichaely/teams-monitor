@@ -159,6 +159,13 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
   - People's IDs are left out. `lookup` finds them, and so does the new `get_message(chat, message)`, which returns one message in the JSON form above. `read_chat` and `search_messages` return JSON with `details: true`.
   - Message IDs stay because the tools need them. A tool also accepts an ID written with its `#`.
   - Measured on the first live prompt (Emma's chat, 11 messages): 1,806 characters instead of 3,559. The saving is small next to the ~22k tokens of Claude Code's prompt and tools that every session reads from the cache. Readability was the reason for the change.
+- **Pictures (user, December 8, 2026).** Pictures pasted into a message are numbered in its text: `[image 1]`, or `[image 2: alt text]` when the alt text says more than "image".
+  - **In the prompt:** the pictures of new messages, and of the user's messages that get new reactions, go into the prompt itself as image blocks after the text, each with a label such as `Picture 1 of 2 in message #… (Emma Ozer, chat "…")`. There is no limit on how many (user). A picture that can't be loaded gets a label saying why.
+  - **Everywhere else:** `view_image(chat, message, image)` returns the picture.
+  - **Fetching:** Teams stores pasted pictures in its media service (`https://<region>-api.asm.skype.com/v1/objects/<id>/views/imgo`). The chat service's token fetches them (verified December 8, 2026; the mt token gets 401). `teams-api` sends the token only to that host, never to an address taken from a message.
+  - **Limits:** Claude takes JPEG, PNG, GIF and WebP up to 5 MB base64-encoded. The `imgo` view is a JPEG: 16 KB and 33 KB for the first live run's two screenshots.
+  - **Verified live:** a real session (`claude-haiku-5-5`) named the colours of a test picture in its prompt and of one returned by `view_image`.
+  - **Not covered:** picture files sent as attachments, which `read_attachment` saves to the home folder (the agent's Read tool can open them), and pictures inside cards.
 
 ### Reading
 
@@ -281,6 +288,7 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
 | `lookup(query)` | People and chats by name. Returns their IDs, your one-on-one chat with each person, and the group chats you share. Replaces the earlier `who` and `list_chats`. |
 | `read_chat(chat, before?, after?, limit?, details?)` | Messages from one chat, readable (JSON with `details`). |
 | `get_message(chat, message)` | One message with all its IDs (added December 8, 2026). |
+| `view_image(chat, message, image?)` | A picture in a message (added December 8, 2026). |
 | `search_messages(text, chat?, from?, since?, until?, details?)` | Searches every chat: the cache, then Teams' server search. |
 | `read_attachment(message, file)` | Gets an attached file's contents. |
 

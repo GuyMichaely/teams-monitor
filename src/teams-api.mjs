@@ -116,6 +116,18 @@ export function createTeamsApi({ auth, timeoutMs = 30_000 }) {
     },
 
     /**
+     * A picture pasted into a message, from Teams' media service (…asm.skype.com), with the
+     * chat service's sign-in (verified December 8, 2026; the mt token is refused). Only that
+     * host, so the sign-in never goes to an address a message supplies.
+     */
+    async image(url) {
+      if (!/^https:\/\/[a-z0-9-]+\.asm\.skype\.com\/v1\/objects\/[^/?#]+\/views\/[^/?#]+$/i.test(String(url))) throw new TeamsApiError('This picture isn\'t stored in Teams, so it can\'t be fetched.');
+      const response = await request('chatsvc', 'GET', url, { raw: true });
+      if (!response.ok) throw new TeamsApiError(`Teams refused the picture (HTTP ${response.status})`, { status: response.status });
+      return { bytes: new Uint8Array(await response.arrayBuffer()), type: (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() };
+    },
+
+    /**
      * My chats updated since a time in ms (a new message, my read state, a rename), as
      * Teams' chat list records them: { id, lastMessage, properties.consumptionhorizon, ... }.
      * The monitor asks for the few since its last poll, not all of them (600 KB).
