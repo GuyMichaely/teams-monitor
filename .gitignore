@@ -3,15 +3,12 @@
 !.env.example
 data/
 node_modules/
-config/config.json
 config/config.yaml
 config/config.yaml.*.tmp
 config/fcm-service-account.json
 android-app/app/google-services.json
 # Leftover private files from the archived agentic system.
-.agentic-dev/
 config/config.yaml.automation.bak
-config/*.json.migrated.bak
 context/user-profile.md
 automation/policy.ts
 automation/policy.ts.*.ts

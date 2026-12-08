@@ -52,14 +52,11 @@ export const ALWAYS_ALLOWED = [
 
 // Claude's built-in tools the harness exposes (round 3: restricted first version).
 export const BUILTIN_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Task', 'Bash', 'PowerShell', 'WebSearch'];
-export const OUR_TOOLS = [...TOOLS, ...ALWAYS_ALLOWED].map(tool => tool.name).filter(name => !BUILTIN_TOOLS.includes(name));
 
 const governed = new Map(TOOLS.map(tool => [tool.name, tool]));
 const always = new Set(ALWAYS_ALLOWED.map(tool => tool.name));
 export const isGoverned = name => governed.has(shortName(name));
-export const isAlwaysAllowed = name => always.has(shortName(name));
 export const isWrite = name => !!governed.get(shortName(name))?.write;
-export const isExtra = name => !!governed.get(shortName(name))?.extra;
 
 // Starter sets (user, round 3): each contains the one before it. notify is allowed
 // and the extra tools are denied in all three.

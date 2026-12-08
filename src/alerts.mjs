@@ -154,11 +154,10 @@ export async function sendViaFcm(payload, config) {
   if (!registration) throw new Error("no phone registration yet: open the Android app once");
   const accessToken = await fcmAccessToken(fcm.serviceAccount);
   const data = Object.fromEntries(Object.entries({ ...payload, fcmSendStartedAt: new Date().toISOString() }).map(([key, value]) => [key, String(value ?? "")]));
-  const target = registration.kind === "fid" ? { fid: registration.value } : { token: registration.value };
   const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(fcm.projectId)}/messages:send`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ message: { ...target, data, android: { priority: "HIGH" } } }),
+    body: JSON.stringify({ message: { fid: registration.value, data, android: { priority: "HIGH" } } }),
     signal: AbortSignal.timeout(15_000),
   });
   const body = await response.json().catch(() => ({}));

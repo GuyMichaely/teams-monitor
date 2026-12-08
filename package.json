@@ -1,7 +1,7 @@
 {
   "name": "teams-monitor",
   "version": "0.2.0",
-  "description": "Personal Microsoft Teams monitor: alerts the phone on DMs, mentions and name mentions.",
+  "description": "Personal Microsoft Teams monitor: alerts the phone on Teams messages that match alert policies, or that an agent picks out.",
   "type": "module",
   "private": true,
   "engines": {

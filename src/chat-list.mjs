@@ -77,7 +77,7 @@ export function saveChatList(cache) {
 export function rememberChats(rows, since) {
   const list = readChatList();
   if (!list) return;
-  const known = new Set([...list.chats, ...(list.otherChats || [])].map(chat => chat.id));
+  const known = new Set([...list.chats, ...list.otherChats].map(chat => chat.id));
   const seen = rows.map(row => ({ ...entry(row), latestId: row.latestId })).filter(keep);
   const top = seen.filter(chat => !known.has(chat.id) || chat.latestId > since).map(({ latestId, ...chat }) => chat);
   const names = new Map(seen.map(chat => [chat.id, chat.name]));
@@ -85,7 +85,7 @@ export function rememberChats(rows, since) {
   const rest = chats => chats.filter(chat => !moved.has(chat.id)).map(chat => names.has(chat.id) ? { ...chat, name: names.get(chat.id) } : chat);
   // Meeting chats and channels stay with the other chats, moved to their top.
   const chats = [...top.filter(listed), ...rest(list.chats)];
-  const otherChats = [...top.filter(chat => !listed(chat)), ...rest(list.otherChats || [])];
+  const otherChats = [...top.filter(chat => !listed(chat)), ...rest(list.otherChats)];
   const key = value => JSON.stringify(value.map(chat => [chat.id, chat.name]));
-  if (key(chats) !== key(list.chats) || key(otherChats) !== key(list.otherChats || [])) write({ ...list, chats, otherChats });
+  if (key(chats) !== key(list.chats) || key(otherChats) !== key(list.otherChats)) write({ ...list, chats, otherChats });
 }

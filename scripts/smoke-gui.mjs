@@ -85,7 +85,6 @@ try {
   assert.equal(sync.primaryTransport, 'fcm');
   assert.equal(sync.websocketWanted, false);
   assert.equal(sync.fcm.registrationStatus, 'synced');
-  assert.equal(sync.controlWorker, undefined, 'the Worker mirror is gone from the app too');
   assert.equal(JSON.parse(await readFile(FCM_REGISTRATION_FILE, 'utf8')).value, 'fid-newest-789');
 
   // Settings.

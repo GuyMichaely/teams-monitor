@@ -559,7 +559,7 @@ function highlightHtml(text, error = null, caret = -1) {
 // Chat names that are not in the chat list, or that several chats share, still work
 // (matched by name), but deserve a warning. So do people the people list doesn't
 // know, or shares between several people: those match only the exact mention label.
-const allChats = () => [...chatList.chats, ...(chatList.otherChats || [])];
+const allChats = () => [...chatList.chats, ...chatList.otherChats];
 function nameWarnings({ chats, people }, draft) {
   const warnings = [];
   for (const name of new Set(chats)) {
@@ -568,7 +568,7 @@ function nameWarnings({ chats, people }, draft) {
     if (found.length > 1 && !found.some(chat => chat.id === bound)) warnings.push(found.length + " chats are named “" + name + "”; this matches all of them.");
   }
   for (const name of new Set(people)) {
-    const found = (chatList.people || []).filter(person => lang.normalize(person.name) === lang.normalize(name)), bound = draft.people?.[name];
+    const found = chatList.people.filter(person => lang.normalize(person.name) === lang.normalize(name)), bound = draft.people?.[name];
     if (!found.length && !bound) warnings.push("“" + name + "” isn't in your people list; it matches only mentions shown exactly as “" + name + "”.");
     if (found.length > 1 && !found.some(person => person.id === bound)) warnings.push(found.length + " people are named “" + name + "”; this matches only mentions shown exactly as that name.");
   }
@@ -594,11 +594,11 @@ function completionItems(context) {
   if (context.call === "chat") {
     // Teams' own chat list first, in Teams' order; then chats only Teams' cache knows.
     const entry = chat => ({ label: chat.name, detail: chatKindLabel(chat), value: chat.name });
-    const listed = ranked(chatList.chats.map(entry), context.query), others = ranked((chatList.otherChats || []).map(entry), context.query);
+    const listed = ranked(chatList.chats.map(entry), context.query), others = ranked(chatList.otherChats.map(entry), context.query);
     return listed.length && others.length ? [...listed, { separator: true, label: "Not in Teams' chat list" }, ...others] : [...listed, ...others];
   }
   if (context.call === "mentions")
-    return ranked([...(context.kind === "arg" || context.bare ? [me] : []), ...(chatList.people || []).map(person => ({ label: person.name, detail: "", value: person.name }))], context.query);
+    return ranked([...(context.kind === "arg" || context.bare ? [me] : []), ...chatList.people.map(person => ({ label: person.name, detail: "", value: person.name }))], context.query);
   return [];
 }
 

@@ -347,7 +347,6 @@ async function route(req, res, url, { token, config }) {
     if (!["fcm", "websocket"].includes(body.transport)) throw httpError(400, "transport must be fcm or websocket");
     const current = await loadConfig();
     current.alerts = { ...current.alerts, transport: body.transport };
-    delete current.alerts.fallbackTransport; // the other transport is always the backup now
     await saveConfig(current);
     const policy = deliveryPolicy(current);
     for (const socket of alertClients) lifecycle.get(socket)?.policy(policy);
@@ -421,7 +420,7 @@ async function route(req, res, url, { token, config }) {
 
   if (method === "POST" && path === "/api/fcm/register") {
     const body = await readJsonBody(req);
-    const registration = await saveFcmRegistration({ fid: body.fid, token: body.token, observedAt: body.observedAt });
+    const registration = await saveFcmRegistration({ fid: body.fid, observedAt: body.observedAt });
     return sendJson(res, 200, { ok: true, registered: true, kind: registration.kind, updatedAt: registration.updatedAt });
   }
   if (method === "POST" && path === "/api/control/sync") {

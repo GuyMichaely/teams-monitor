@@ -158,6 +158,6 @@ Smoke tests import `scripts/smoke-env.mjs` first, which gives them a private tem
 ## Safety notes
 
 - `config/config.yaml`, `.env`, Firebase credentials and `data/` are gitignored.
-- In policies mode the monitor never sends Teams messages; its only Teams actions are opening chats and "Mark as read". In agent mode the agent can send and change messages through Teams' web services, within its permission set; nothing ever types into Teams.
+- In policies mode the monitor never sends Teams messages and never marks anything read; its only Teams action is setting your status from the status schedule. In agent mode the agent can send and change messages through Teams' web services, within its permission set; nothing ever types into Teams.
 - Agent mode keeps Teams' sign-in tokens in `data/teams-tokens.json` and the agent's Claude token in `.env` (both gitignored). The agent runs with none of my own Claude settings, plugins or connectors, and without my other secrets in its environment.
-- Teams DOM selectors can break when Microsoft updates the client.
+- Teams' chat service, presence service and local cache are undocumented and can change when Microsoft updates Teams.
