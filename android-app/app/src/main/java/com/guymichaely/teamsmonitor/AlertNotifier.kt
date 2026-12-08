@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
@@ -33,7 +34,17 @@ object AlertNotifier {
     const val SERVICE_NOTIFICATION_ID = 1
     const val OWNER_ALERT = "alert"
 
-    private val nextId = AtomicInteger(100)
+    // Seeded from the clock (seconds), so IDs keep rising after Android kills and restarts the
+    // app: a fixed start reused 101 on December 8, 2026, which replaces an alert still in the shade.
+    private val nextId = AtomicInteger(((System.currentTimeMillis() / 1000) % 1_000_000_000).toInt() + 100)
+
+    /** The phone's ringer: normal, vibrate or silent (silent and vibrate mute a notification's sound). */
+    fun ringerMode(context: Context): String = when (context.getSystemService(AudioManager::class.java)?.ringerMode) {
+        AudioManager.RINGER_MODE_SILENT -> "silent"
+        AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+        AudioManager.RINGER_MODE_NORMAL -> "normal"
+        else -> "unknown"
+    }
 
     /** Channel settings are immutable after creation — get them right here. */
     fun createChannels(context: Context) {
@@ -192,7 +203,7 @@ object AlertNotifier {
         AppLog.event(
             context,
             "alert_dispatch",
-            "alertId=$alertId titleLength=${title.length} bodyLength=${body.length} notifEnabled=${prefs.notifEnabled} alarmEnabled=${prefs.alarmEnabled} screenOn=$screenOn alarmWhenScreenOn=${prefs.alarmWhenScreenOn} alarmRequested=$alarm alarmWillPlay=$alarmWillPlay " +
+            "alertId=$alertId titleLength=${title.length} bodyLength=${body.length} notifEnabled=${prefs.notifEnabled} alarmEnabled=${prefs.alarmEnabled} screenOn=$screenOn alarmWhenScreenOn=${prefs.alarmWhenScreenOn} alarmRequested=$alarm alarmWillPlay=$alarmWillPlay ringer=${ringerMode(context)} " +
                 // Last, so the Events list can read it: "author · chat", never message text.
                 "title=${title.replace('\n', ' ')}"
         )

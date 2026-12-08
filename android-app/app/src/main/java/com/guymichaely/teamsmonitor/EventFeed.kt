@@ -25,7 +25,13 @@ object EventFeed {
             "alert_dispatch" -> {
                 // The agent's notification-only alerts read "Notification".
                 val word = if (field("alarmRequested") == "false") "Notification" else "Alert"
-                entry(Kind.ALERT, details.substringAfter(" title=", "").let { if (it.isBlank()) word else "$word: $it" })
+                // A notification without the alarm makes no sound while the ringer is off.
+                val quiet = when (field("ringer")) {
+                    "silent" -> if (field("alarmWillPlay") == "true") "" else " (phone on silent: no sound)"
+                    "vibrate" -> if (field("alarmWillPlay") == "true") "" else " (phone on vibrate: no sound)"
+                    else -> ""
+                }
+                entry(Kind.ALERT, details.substringAfter(" title=", "").let { if (it.isBlank()) word else "$word: $it" } + quiet)
             }
             "notification_suppressed" -> entry(Kind.ALERT, "No notification: " + when (val reason = field("reason")) {
                 "app_setting" -> "notifications are off in TM"

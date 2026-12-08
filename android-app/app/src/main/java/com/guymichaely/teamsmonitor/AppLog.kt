@@ -126,7 +126,7 @@ object AppLog {
             appendLine("lastControlSyncAt=${instantOrNever(prefs.lastControlSyncAtMs)} lastFcmReceiptAt=${instantOrNever(prefs.lastFcmReceiptAtMs)}")
             appendLine("network=${networkSummary(app)}")
             appendLine("batteryOptimizationIgnored=${pm?.isIgnoringBatteryOptimizations(app.packageName) == true} powerSave=${pm?.isPowerSaveMode == true} backgroundRestricted=${if (Build.VERSION.SDK_INT >= 28) am?.isBackgroundRestricted else "n/a"} standbyBucket=${standbyBucket(app)}")
-            appendLine("notificationPermission=$notificationsPermission notificationsEnabled=${NotificationManagerCompat.from(app).areNotificationsEnabled()} dndAccess=${nm?.isNotificationPolicyAccessGranted == true} interruptionFilter=${nm?.currentInterruptionFilter}")
+            appendLine("notificationPermission=$notificationsPermission notificationsEnabled=${NotificationManagerCompat.from(app).areNotificationsEnabled()} dndAccess=${nm?.isNotificationPolicyAccessGranted == true} interruptionFilter=${nm?.currentInterruptionFilter} ringer=${AlertNotifier.ringerMode(app)}")
             appendLine("channels=${nm?.notificationChannels?.joinToString(",") { "${it.id}:importance${it.importance}" }}")
             appendLine("alarmEnabled=${prefs.alarmEnabled} alarmWhenScreenOn=${prefs.alarmWhenScreenOn} notifEnabled=${prefs.notifEnabled} alarmVolume=${prefs.alarmVolume} alarmDurationSec=${prefs.alarmDurationSec}")
             appendLine("--- recent process exits (Android's record, newest first) ---")

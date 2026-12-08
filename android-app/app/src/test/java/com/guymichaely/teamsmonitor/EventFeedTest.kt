@@ -24,6 +24,15 @@ class EventFeedTest {
             EventFeed.parse(line("alert_dispatch", "alertId=a3 alarmRequested=true alarmWillPlay=true title=Agent: Prod down"))!!.text)
     }
 
+    @Test fun aSilentRingerIsShownWhenNoAlarmPlays() {
+        assertEquals("Notification: Agent: Lunch moved (phone on silent: no sound)",
+            EventFeed.parse(line("alert_dispatch", "alertId=a4 alarmRequested=false alarmWillPlay=false ringer=silent title=Agent: Lunch moved"))!!.text)
+        assertEquals("Alert: Agent: Prod down",
+            EventFeed.parse(line("alert_dispatch", "alertId=a5 alarmRequested=true alarmWillPlay=true ringer=silent title=Agent: Prod down"))!!.text)
+        assertEquals("Notification: Agent: Lunch moved",
+            EventFeed.parse(line("alert_dispatch", "alertId=a6 alarmRequested=false alarmWillPlay=false ringer=normal title=Agent: Lunch moved"))!!.text)
+    }
+
     @Test fun alarmsByOwner() {
         assertEquals("Alarm played", EventFeed.parse(line("alarm_started", "owner=alert alertId=a1 volume=1.0"))!!.text)
         assertEquals("Failure alarm played", EventFeed.parse(line("alarm_started", "owner=failure alertId= volume=1.0"))!!.text)
