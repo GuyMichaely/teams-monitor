@@ -7,6 +7,7 @@
 // Message IDs are arrival times in milliseconds, so "unread" is just newest > read.
 
 import { escapeHtml, htmlToText, rawFields } from './agent/format.mjs';
+import { chatKind } from './rules.mjs';
 
 // Chats the monitor watches: one-on-one, group and meeting chats, and team channels
 // (user request, December 7, 2026; policies tell them apart with is_meeting and
@@ -39,6 +40,17 @@ export function chatState(conversation) {
     latestAuthor: last.imdisplayname || last.fromDisplayNameInToken || null,
     readUpTo: number(conversation.properties?.consumptionhorizon),
   };
+}
+
+/**
+ * An unread chat's name (chatState), given the name the dashboard's list saved for it. A
+ * named group or meeting chat goes by its current topic, since it may have been renamed
+ * after the list was saved; one-on-ones, unnamed groups and channels ("Team > Channel")
+ * have no usable topic, so they go by the list.
+ */
+export function unreadChatName(chat, saved) {
+  const current = ['group', 'meeting'].includes(chatKind(chat.threadId)) && chat.topic;
+  return current || saved || chat.topic || chat.latestAuthor || chat.threadId;
 }
 
 /**

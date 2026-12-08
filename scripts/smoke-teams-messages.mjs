@@ -2,7 +2,8 @@
 // message as the policies see it (shapes recorded on December 7, 2026).
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
-import { channelName, chatState, isWatchedChat, monitorMessage, unreadChats } from '../src/teams-messages.mjs';
+import { channelName, chatState, isWatchedChat, monitorMessage, unreadChatName, unreadChats } from '../src/teams-messages.mjs';
+import { createTeamsApi } from '../src/teams-api.mjs';
 
 const ME = '8:orgid:me', DANA = '8:orgid:dana', BOB = '8:orgid:bob';
 const contact = id => `https://teams.cloud.microsoft/api/chatsvc/amer/v1/users/ME/contacts/${id}`;
@@ -83,4 +84,29 @@ assert.equal(monitorMessage(message({ messagetype: 'RichText/Media_Card', conten
 for (const type of ['ThreadActivity/AddMember', 'Event/Call', 'RichText/Media_CallRecording']) assert.equal(monitorMessage(message({ messagetype: type, content: '<addmember/>' })), null, type);
 assert.equal(monitorMessage(message({ content: '', properties: { deletetime: '1796669372999' } })), null);
 
-console.log('Teams messages: unread chats by read state (chats, meetings and channels; not feeds or my own), messages with split-name mentions, files, cards, and skipped system messages passed.');
+// ---- names -------------------------------------------------------------------------------
+// A renamed group goes by its current topic, not the name the list saved; the rest go by the list.
+const named = (threadId, topic) => ({ threadId, topic, latestAuthor: 'Dana Levi' });
+assert.equal(unreadChatName(named('19:g@thread.v2', 'Project Y'), 'Project X'), 'Project Y');
+assert.equal(unreadChatName(named('19:meeting_m@thread.v2', 'Standup (moved)'), 'Standup'), 'Standup (moved)');
+assert.equal(unreadChatName(named('19:g@thread.v2', null), 'Dana, Bob'), 'Dana, Bob', 'an unnamed group');
+assert.equal(unreadChatName(named('19:c@thread.tacv2', 'Random'), 'Brain Break > Random'), 'Brain Break > Random', 'a channel');
+assert.equal(unreadChatName(named('19:a_b@unq.gbl.spaces', null), undefined), 'Dana Levi', 'a new one-on-one');
+
+// ---- reading every new message -------------------------------------------------------------
+// Pages come newest first (50 each); all of them back to the cursor are read, however many.
+{
+  const ids = Array.from({ length: 260 }, (_, i) => 1000 + i), after = 1000 + 9; // 250 new messages
+  let pages = 0;
+  const messagesPage = async (_, { link }) => {
+    pages++;
+    const end = link ? Number(link) : ids.length, start = Math.max(0, end - 50);
+    return { messages: ids.slice(start, end).reverse().map(id => ({ id: String(id) })), older: start ? String(start) : null };
+  };
+  const api = createTeamsApi({ auth: {} });
+  const read = await api.messagesAfter.call({ messagesPage }, '19:busy@thread.tacv2', after);
+  assert.equal(read.length, 250, 'more than 200 new messages are all read');
+  assert.deepEqual([read[0].id, read.at(-1).id], [String(after + 1), String(ids.at(-1))], 'oldest first, from just after the cursor');
+  assert.equal(pages, 6, 'stops at the page that reaches the cursor, not the chat\'s start');
+}
+console.log('Teams messages: unread chats by read state (chats, meetings and channels; not feeds or my own), messages with split-name mentions, files, cards, skipped system messages, renamed group names and reading past 200 new messages passed.');

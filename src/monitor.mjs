@@ -13,7 +13,7 @@ import { createTeamsAuth } from './teams-auth.mjs';
 import { createTeamsApi } from './teams-api.mjs';
 import { readChatList } from './chat-list.mjs';
 import { chatKind } from './rules.mjs';
-import { monitorMessage, unreadChats } from './teams-messages.mjs';
+import { monitorMessage, unreadChatName, unreadChats } from './teams-messages.mjs';
 import { logEvent } from './state.mjs';
 
 /**
@@ -46,7 +46,7 @@ export function createTeamsIO() {
       if (chats.some(chat => !names.has(chat.threadId) && (!chat.topic || chatKind(chat.threadId) === 'channel'))) {
         try { for (const chat of (await readTeamsCache()).chats) names.set(chat.threadId, chat.name); } catch { /* fall back below */ }
       }
-      return chats.map(chat => ({ name: names.get(chat.threadId) || chat.topic || chat.latestAuthor || chat.threadId,
+      return chats.map(chat => ({ name: unreadChatName(chat, names.get(chat.threadId)),
         threadId: chat.threadId, latestId: chat.latestId, readUpTo: chat.readUpTo }));
     },
     async read(chat, after) {

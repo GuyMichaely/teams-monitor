@@ -70,15 +70,21 @@ export function createTeamsApi({ auth, timeoutMs = 30_000 }) {
       return { messages: value?.messages || [], older: value?._metadata?.backwardLink || null };
     },
 
-    /** A chat's messages that arrived after a message ID (IDs are arrival times in ms), oldest first. */
-    async messagesAfter(chatId, afterId, { max = 200 } = {}) {
-      const messages = [];
+    /**
+     * All of a chat's messages that arrived after a message ID (IDs are arrival times in
+     * ms), oldest first. Pages come newest first, so every page back to the ID is read:
+     * stopping early would drop the oldest new messages, which the caller's cursor then skips.
+     */
+    async messagesAfter(chatId, afterId) {
+      const after = Number(afterId), messages = [];
       let link = null;
       do {
-        const page = await this.messagesPage(chatId, { link, startTime: Number(afterId) + 1 });
-        messages.push(...page.messages.filter(m => Number(m.id) > Number(afterId)));
-        link = page.older;
-      } while (link && messages.length < max);
+        const page = await this.messagesPage(chatId, { link, startTime: after + 1 });
+        const newer = page.messages.filter(m => Number(m.id) > after);
+        messages.push(...newer);
+        // A page that reaches the ID (or is empty) is the last one needed.
+        link = newer.length && newer.length === page.messages.length ? page.older : null;
+      } while (link);
       return messages.sort((a, b) => Number(a.id) - Number(b.id));
     },
 

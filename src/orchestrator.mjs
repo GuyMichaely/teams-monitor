@@ -93,6 +93,9 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
   const retries = state.readRetries ||= {};
   const since = Math.max(startMs, Math.min(state.lastPollAt ?? startMs, ...Object.values(retries).map(retry => retry.latestId))) - OVERLAP_MS;
   const unread = await io.unread(since);
+  // A failed chat no longer unread was read in Teams (the window above lists it while it
+  // is unread): nothing left to alert on, and its retry would keep the window open.
+  for (const threadId of Object.keys(retries)) if (!unread.some(chat => chat.threadId === threadId)) delete retries[threadId];
   rememberChats(unread);
   const meId = io.me?.() || readChatList()?.me || null; // my Teams user ID, for mentions(me)
   const forAgent = [];

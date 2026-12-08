@@ -118,6 +118,20 @@ await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll:
 assert.deepEqual(reads, [['Broken', Number(chats.Broken.messages[0].id)]]);
 assert.ok(readEvents().some(e => e.kind === 'message' && e.text === 'readable again'));
 
+// A chat that failed and was then read in Teams is dropped from the retries, so the poll
+// window goes back to the last poll instead of the failure.
+chats.Gone = { threadId: '19:gone@thread.v2', fail: 'HTTP 500', messages: [msg('Sam', 'cannot read me yet')] };
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.ok((await loadState()).readRetries['19:gone@thread.v2']);
+chats.Gone.readUpTo = Number(chats.Gone.messages[0].id);
+since.length = 0;
+await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+assert.deepEqual((await loadState()).readRetries, {}, 'read in Teams: no retry left');
+const afterDrop = await loadState(), lastPoll = afterDrop.lastPollAt;
+await pollOnce({ config, state: afterDrop, startedAt, io, deliver, poll: createPoll(1000) });
+assert.equal(since[1], lastPoll - 60_000, 'the window is back to the last poll');
+delete chats.Gone;
+
 // The run loop: heartbeat, repeated Teams outage logged once, recovery, STOP file.
 let calls = 0;
 const outage = { ...io, unread: async () => { calls++; if (calls <= 3) throw Error('Teams is not running'); return []; } };
@@ -216,4 +230,4 @@ assert.equal(cancelOrphanedAlerts('Monitor stopped before the alert was due'), 1
 assert.equal(readEvents().find(e => e.kind === 'alert_cancelled').text, 'left behind');
 assert.equal(delivered.length, 1);
 
-console.log('Poll loop: DM/mention alerts, self/backlog skipping, per-chat cursors across reloads, read-before-poll, read errors logged once, retries and giving up, the poll window, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');
+console.log('Poll loop: DM/mention alerts, self/backlog skipping, per-chat cursors across reloads, read-before-poll, read errors logged once, retries, giving up and dropping them once read, the poll window, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');
