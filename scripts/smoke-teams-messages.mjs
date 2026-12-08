@@ -2,7 +2,7 @@
 // message as the policies see it (shapes recorded on December 7, 2026).
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
-import { channelName, chatState, isWatchedChat, monitorMessage, unreadChatName, unreadChats } from '../src/teams-messages.mjs';
+import { channelName, chatState, isWatchedChat, monitorMessage, chatName, unreadChats, watchedChats } from '../src/teams-messages.mjs';
 import { createTeamsApi } from '../src/teams-api.mjs';
 
 const ME = '8:orgid:me', DANA = '8:orgid:dana', BOB = '8:orgid:bob';
@@ -87,11 +87,13 @@ assert.equal(monitorMessage(message({ content: '', properties: { deletetime: '17
 // ---- names -------------------------------------------------------------------------------
 // A renamed group goes by its current topic, not the name the list saved; the rest go by the list.
 const named = (threadId, topic) => ({ threadId, topic, latestAuthor: 'Dana Levi' });
-assert.equal(unreadChatName(named('19:g@thread.v2', 'Project Y'), 'Project X'), 'Project Y');
-assert.equal(unreadChatName(named('19:meeting_m@thread.v2', 'Standup (moved)'), 'Standup'), 'Standup (moved)');
-assert.equal(unreadChatName(named('19:g@thread.v2', null), 'Dana, Bob'), 'Dana, Bob', 'an unnamed group');
-assert.equal(unreadChatName(named('19:c@thread.tacv2', 'Random'), 'Brain Break > Random'), 'Brain Break > Random', 'a channel');
-assert.equal(unreadChatName(named('19:a_b@unq.gbl.spaces', null), undefined), 'Dana Levi', 'a new one-on-one');
+assert.equal(chatName(named('19:g@thread.v2', 'Project Y'), 'Project X'), 'Project Y');
+assert.equal(chatName(named('19:meeting_m@thread.v2', 'Standup (moved)'), 'Standup'), 'Standup (moved)');
+assert.equal(chatName(named('19:g@thread.v2', null), 'Dana, Bob'), 'Dana, Bob', 'an unnamed group');
+assert.equal(chatName(named('19:c@thread.tacv2', 'Random'), 'Brain Break > Random'), 'Brain Break > Random', 'a channel');
+assert.equal(chatName(named('19:a_b@unq.gbl.spaces', null), undefined), null, 'a one-on-one neither the list nor the cache knows yet');
+// Every watched chat a poll sees, unread or not (my own newest message, or read).
+assert.deepEqual(watchedChats(list, ME).map(chat => [chat.threadId, chat.unread]).filter(([, unread]) => !unread).length, list.filter(c => isWatchedChat(c.id)).length - 3);
 
 // ---- reading every new message -------------------------------------------------------------
 // Pages come newest first (50 each); all of them back to the cursor are read, however many.

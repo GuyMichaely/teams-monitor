@@ -22,11 +22,11 @@ function fakeTeams(chats) {
   const reads = [], since = [];
   return { reads, since, io: {
     me: () => null,
-    unread: async from => {
+    changed: async from => {
       since.push(from);
       return Object.entries(chats).filter(([, chat]) => chat.messages.length)
         .map(([name, chat]) => ({ name, threadId: chat.threadId, latestId: Math.max(...chat.messages.map(m => Number(m.id))), readUpTo: chat.readUpTo || 0 }))
-        .filter(chat => chat.latestId > chat.readUpTo);
+        .filter(chat => chat.latestId >= from).map(chat => ({ ...chat, unread: chat.latestId > chat.readUpTo }));
     },
     read: async (chat, after) => {
       reads.push([chat.name, after]);
@@ -134,7 +134,7 @@ delete chats.Gone;
 
 // The run loop: heartbeat, repeated Teams outage logged once, recovery, STOP file.
 let calls = 0;
-const outage = { ...io, unread: async () => { calls++; if (calls <= 3) throw Error('Teams is not running'); return []; } };
+const outage = { ...io, changed: async () => { calls++; if (calls <= 3) throw Error('Teams is not running'); return []; } };
 const stopAfter = setInterval(() => { if (calls >= 5) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
 await run({ io: outage, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopAfter));
 const loopEvents = readEvents();
@@ -150,7 +150,7 @@ const ZOE = '19:zoe@thread.v2';
 let cacheReads = 0;
 const blip = { ...io, teamsCache: async () => (cacheReads++, { me: ME, chats: [{ name: 'Zoe Group', threadId: ZOE }, { name: 'Old standup', threadId: '19:meeting_a@thread.v2' },
     { name: 'Alex Smith', threadId: DM }, { name: 'Guy Michaely (You)', threadId: '48:notes' }], people: [{ id: '8:orgid:dana', name: 'Dana Levi' }, { id: ME, name: 'Guy Michaely' }] }),
-  unread: async () => { blipCalls++; if (blipCalls === 1) throw Error('Teams blinked'); return []; } };
+  changed: async () => { blipCalls++; if (blipCalls === 1) throw Error('Teams blinked'); return []; } };
 const stopBlip = setInterval(() => { if (blipCalls >= 3) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
 await run({ io: blip, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopBlip));
 const blipStart = readEvents().findIndex(e => e.kind === 'started');
@@ -167,9 +167,25 @@ assert(blipEvents.some(e => e.kind === 'chats_loaded' && e.count === 2 && e.othe
 assert.deepEqual(readChatList().otherChats.map(c => c.name), ['Old standup']);
 assert.deepEqual(readChatList().people, [{ id: '8:orgid:dana', name: 'Dana Levi' }]);
 assert.equal(readChatList().me, ME);
-// Chats seen unread while polling move to the top (new ones are added), as in Teams.
-await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
+// Chats with new messages move to the top (new ones are added), as in Teams. The poll
+// window goes back to the start here, so it holds every test message however long the steps above took.
+const fromStart = await loadState();
+fromStart.lastPollAt = startMs;
+await pollOnce({ config, state: fromStart, startedAt, io, deliver, poll: createPoll(1000) });
 assert.deepEqual(readChatList().chats.map(c => c.name), ['Alex Smith', 'Project X', 'Broken', 'Zoe Group']);
+// Every chat a poll sees changed keeps the list in step, unread or not: a chat I just
+// started (my own message, so not unread) is added at the top, a renamed one keeps its
+// place with its new name, and a chat Teams can't name yet waits for the next reload.
+{
+  const old = Date.now() - 3_600_000;
+  const seen = [
+    { name: 'Dana Levi', known: true, threadId: '19:new_dm@unq.gbl.spaces', latestId: Date.now(), readUpTo: Date.now(), unread: false },
+    { name: "Zoe's Group", known: true, threadId: ZOE, latestId: old, readUpTo: old, unread: false },
+    { name: 'Guy Michaely', known: false, threadId: '19:unnamed@thread.v2', latestId: Date.now(), readUpTo: 0, unread: false },
+  ];
+  await pollOnce({ config, state: await loadState(), startedAt, io: { ...io, changed: async () => seen }, deliver, poll: createPoll(1000) });
+  assert.deepEqual(readChatList().chats.map(c => c.name), ['Dana Levi', 'Alex Smith', 'Project X', 'Broken', "Zoe's Group"]);
+}
 
 // With my user ID known, mentions(me) goes by ID: a shortened label is still me, another Guy is not.
 delivered.length = 0;
@@ -184,7 +200,7 @@ assert.deepEqual(delivered.map(a => a.text), ['@GM look', '@Guy (the other one) 
 // chatListReloadMinutes (config) sets how often it is reloaded: here every poll. Only the run's first load is logged.
 cacheReads = 0;
 let quickPolls = 0;
-const quick = { ...blip, unread: async () => (quickPolls++, []) };
+const quick = { ...blip, changed: async () => (quickPolls++, []) };
 const stopQuick = setInterval(() => { if (quickPolls >= 3) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
 await run({ io: quick, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000, chatListReloadMinutes: 0.001 }) }).finally(() => clearInterval(stopQuick));
 assert.equal(cacheReads, 3, 'reloaded before each of the three polls');
@@ -194,7 +210,7 @@ assert.equal(readEvents().slice(0, quickStart).filter(e => e.kind === 'chats_loa
 // A chat list that can't be loaded is logged once; polling goes on and the old list is kept.
 const listBefore = JSON.stringify(readChatList());
 let failingPolls = 0;
-const failing = { ...io, unread: async () => (failingPolls++, []), teamsCache: async () => { throw Error('Teams cache not found'); } };
+const failing = { ...io, changed: async () => (failingPolls++, []), teamsCache: async () => { throw Error('Teams cache not found'); } };
 const stopFailing = setInterval(() => { if (failingPolls >= 2) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
 await run({ io: failing, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopFailing));
 const failStart = readEvents().findIndex(e => e.kind === 'started');

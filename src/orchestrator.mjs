@@ -94,11 +94,14 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
   // A chat that couldn't be read is tried again on the next polls, as long as Teams still lists it.
   const retries = state.readRetries ||= {};
   const since = Math.max(startMs, Math.min(state.lastPollAt ?? startMs, ...Object.values(retries).map(retry => retry.latestId))) - OVERLAP_MS;
-  const unread = await io.unread(since);
+  // Every chat updated since then keeps the dashboard's chat list in step (new chats,
+  // renames, recent activity); the unread ones are read.
+  const changed = await io.changed(since);
+  rememberChats(changed.filter(chat => chat.known !== false), since);
+  const unread = changed.filter(chat => chat.unread);
   // A failed chat no longer unread was read in Teams (the window above lists it while it
   // is unread): nothing left to alert on, and its retry would keep the window open.
   for (const threadId of Object.keys(retries)) if (!unread.some(chat => chat.threadId === threadId)) delete retries[threadId];
-  rememberChats(unread);
   const meId = io.me?.() || readChatList()?.me || null; // my Teams user ID, for mentions(me)
   const forAgent = [];
   for (const chat of unread) {

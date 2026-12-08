@@ -6,9 +6,8 @@
 //
 // The monitor loads it from Teams' local cache when it starts and every
 // chatListReloadMinutes (config, default 5; orchestrator.mjs). A load takes about a
-// quarter of a second. Chats keep Teams' order
-// (most recent activity first); chats seen unread while polling move to the top, as
-// they do in Teams.
+// quarter of a second. Between loads, the chats each poll sees changed keep it in step
+// (rememberChats). Chats keep Teams' order (most recent activity first).
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,15 +68,24 @@ export function saveChatList(cache) {
   return { chats: chats.length, otherChats: otherChats.length, people: people.length };
 }
 
-/** Move chats seen unread while polling to the top, adding new ones. Writes only on a change. */
-export function rememberChats(rows) {
+/**
+ * Keep the list in step with the chats each poll sees changed (rows: [{ name, threadId,
+ * latestId }], newest first, as Teams names them): a new chat is added, a renamed one
+ * takes its new name, and one with a message since the poll window's start (since, ms)
+ * moves to the top, as in Teams. Writes only on a change.
+ */
+export function rememberChats(rows, since) {
   const list = readChatList();
   if (!list) return;
-  const seen = rows.map(entry).filter(keep);
-  const ids = new Set(seen.map(chat => chat.id));
+  const known = new Set([...list.chats, ...(list.otherChats || [])].map(chat => chat.id));
+  const seen = rows.map(row => ({ ...entry(row), latestId: row.latestId })).filter(keep);
+  const top = seen.filter(chat => !known.has(chat.id) || chat.latestId > since).map(({ latestId, ...chat }) => chat);
+  const names = new Map(seen.map(chat => [chat.id, chat.name]));
+  const moved = new Set(top.map(chat => chat.id));
+  const rest = chats => chats.filter(chat => !moved.has(chat.id)).map(chat => names.has(chat.id) ? { ...chat, name: names.get(chat.id) } : chat);
   // Meeting chats and channels stay with the other chats, moved to their top.
-  const chats = [...seen.filter(listed), ...list.chats.filter(chat => !ids.has(chat.id))];
-  const otherChats = [...seen.filter(chat => !listed(chat)), ...(list.otherChats || []).filter(chat => !ids.has(chat.id))];
+  const chats = [...top.filter(listed), ...rest(list.chats)];
+  const otherChats = [...top.filter(chat => !listed(chat)), ...rest(list.otherChats || [])];
   const key = value => JSON.stringify(value.map(chat => [chat.id, chat.name]));
   if (key(chats) !== key(list.chats) || key(otherChats) !== key(list.otherChats || [])) write({ ...list, chats, otherChats });
 }

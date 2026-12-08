@@ -43,25 +43,27 @@ export function chatState(conversation) {
 }
 
 /**
- * An unread chat's name (chatState), given the name the dashboard's list saved for it. A
- * named group or meeting chat goes by its current topic, since it may have been renamed
- * after the list was saved; one-on-ones, unnamed groups and channels ("Team > Channel")
- * have no usable topic, so they go by the list.
+ * A chat's name (chatState), given the name the dashboard's list saved for it (or Teams'
+ * cache has), or null when neither knows it. A named group or meeting chat goes by its
+ * current topic, since it may have been renamed after the list was saved; one-on-ones,
+ * unnamed groups and channels ("Team > Channel") have no usable topic, so they go by the list.
  */
-export function unreadChatName(chat, saved) {
+export function chatName(chat, saved) {
   const current = ['group', 'meeting'].includes(chatKind(chat.threadId)) && chat.topic;
-  return current || saved || chat.topic || chat.latestAuthor || chat.threadId;
+  return current || saved || chat.topic || null;
 }
 
 /**
- * Watched chats whose newest message is unread and not mine, newest first. A chat I
- * read before the poll (in any Teams) is not unread, so it is left alone.
+ * Watched chats (chatState), newest first, each marked unread when its newest message is
+ * unread and not mine. A chat I read before the poll (in any Teams) is not unread, so
+ * it is left alone.
  */
-export function unreadChats(conversations, me = null) {
+export function watchedChats(conversations, me = null) {
   return (conversations || []).filter(c => isWatchedChat(c?.id)).map(chatState)
-    .filter(chat => chat.latestId > chat.readUpTo && (!me || chat.latestFrom !== me))
+    .map(chat => ({ ...chat, unread: chat.latestId > chat.readUpTo && (!me || chat.latestFrom !== me) }))
     .sort((a, b) => b.latestId - a.latestId);
 }
+export const unreadChats = (conversations, me = null) => watchedChats(conversations, me).filter(chat => chat.unread);
 
 // A card's visible text: its text blocks, facts and choices, not its buttons.
 function cardText(content) {

@@ -13,14 +13,15 @@ import { createTeamsAuth } from './teams-auth.mjs';
 import { createTeamsApi } from './teams-api.mjs';
 import { readChatList } from './chat-list.mjs';
 import { chatKind } from './rules.mjs';
-import { monitorMessage, unreadChatName, unreadChats } from './teams-messages.mjs';
+import { chatName, monitorMessage, watchedChats } from './teams-messages.mjs';
 import { logEvent } from './state.mjs';
 
 /**
  * Teams for the orchestrator: auth and api (agent mode shares them), and
  *   me()               my Teams user ID
- *   unread(since)      unread chats updated since a time (ms), newest first:
- *                      [{ name, threadId, latestId, readUpTo }]
+ *   changed(since)     watched chats updated since a time (ms), newest first:
+ *                      [{ name, known, threadId, latestId, readUpTo, unread }]
+ *                      (known: the name is Teams', not the newest author's or the ID)
  *   read(chat, after)  its messages after a message ID, oldest first (monitorMessage)
  *   teamsCache()       readTeamsCache(): chats, people and my ID, for the dashboard's chat list
  *   stop()
@@ -32,11 +33,11 @@ export function createTeamsIO() {
   return {
     auth, api,
     me: () => auth.me(),
-    async unread(since) {
+    async changed(since) {
       // The window is where the sign-in comes from: reopen it if it was closed (or say it needs a sign-in).
       await ensureTeams();
       const me = auth.me();
-      const chats = unreadChats(await api.conversations({ since }), me);
+      const chats = watchedChats(await api.conversations({ since }), me);
       if (!chats.length) return [];
       // Names as the dashboard shows them; a chat it doesn't know yet (a new one-on-one or
       // an unnamed group) is looked up in Teams' cache, which names chats as Teams does.
@@ -45,8 +46,11 @@ export function createTeamsIO() {
       if (chats.some(chat => !names.has(chat.threadId) && (!chat.topic || chatKind(chat.threadId) === 'channel'))) {
         try { for (const chat of (await readTeamsCache()).chats) names.set(chat.threadId, chat.name); } catch { /* fall back below */ }
       }
-      return chats.map(chat => ({ name: unreadChatName(chat, names.get(chat.threadId)),
-        threadId: chat.threadId, latestId: chat.latestId, readUpTo: chat.readUpTo }));
+      return chats.map(chat => {
+        const name = chatName(chat, names.get(chat.threadId));
+        return { name: name || chat.latestAuthor || chat.threadId, known: !!name,
+          threadId: chat.threadId, latestId: chat.latestId, readUpTo: chat.readUpTo, unread: chat.unread };
+      });
     },
     async read(chat, after) {
       return (await api.messagesAfter(chat.threadId, after)).map(monitorMessage).filter(Boolean);

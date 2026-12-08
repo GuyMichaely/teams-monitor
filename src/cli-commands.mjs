@@ -26,7 +26,7 @@ switch (cmd) {
     process.exit(0);
   case "unread": {
     const io = createTeamsIO();
-    const unread = await io.unread(Date.now() - 7 * 86_400_000);
+    const unread = (await io.changed(Date.now() - 7 * 86_400_000)).filter(chat => chat.unread);
     console.log(unread.length ? unread.map(chat => `${chat.name}\t${chat.threadId}`).join("\n") : "(no unread chats updated this week)");
     process.exit(0);
   }

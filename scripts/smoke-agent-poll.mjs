@@ -20,7 +20,7 @@ const chats = {
   Notes: { threadId: NOTES, messages: [{ id: id(-800), author: 'Guy Michaely', time: at(-800), text: 'note to self' }] },
 };
 const io = {
-  unread: async () => Object.entries(chats).map(([name, chat]) => ({ name, threadId: chat.threadId, latestId: Math.max(...chat.messages.map(m => Number(m.id))), readUpTo: 0 })),
+  changed: async () => Object.entries(chats).map(([name, chat]) => ({ name, threadId: chat.threadId, latestId: Math.max(...chat.messages.map(m => Number(m.id))), readUpTo: 0, unread: true })),
   read: async (chat, after) => chats[chat.name].messages.filter(m => Number(m.id) > after),
 };
 const delivered = [], enqueued = [];
@@ -45,7 +45,7 @@ const agentFactory = async () => {
     stop: async (reason, options = {}) => { stops.push([reason, !!options.deactivate]); } };
 };
 const controller = new AbortController();
-const running = run({ io: { ...io, unread: async () => [] }, deliver, signal: controller.signal, agentFactory });
+const running = run({ io: { ...io, changed: async () => [] }, deliver, signal: controller.signal, agentFactory });
 await new Promise(resolve => setTimeout(resolve, 600));
 assert.equal(created, 1, 'agent mode starts the agent');
 writeFileSync(CONFIG_FILE, 'pollIntervalMs: 1000\nalerts:\n  transport: fcm\nagent:\n  mode: policies\n');
