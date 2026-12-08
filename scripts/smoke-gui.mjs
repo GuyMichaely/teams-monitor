@@ -144,6 +144,19 @@ try {
   assert.equal((await json('/api/overview')).body.chatListReloadMinutes, 5, 'reloaded every 5 minutes by default');
   assert.equal((await json('/api/chats/refresh', 'POST')).status, 404, 'no manual reload');
 
+  // The status schedule: add, list, refuse what can't be done, cancel.
+  const at = new Date(Date.now() + 3600_000).toISOString(), until = new Date(Date.now() + 7200_000).toISOString();
+  const added = await json('/api/status-schedule', 'POST', { at, status: 'busy', until });
+  assert.equal(added.status, 200);
+  const schedule = (await json('/api/status-schedule')).body;
+  assert.deepEqual(schedule.entries.map(e => [e.at, e.status, e.until, e.state]), [[at, 'busy', until, 'pending']]);
+  assert.equal(schedule.statuses.dnd, 'Do not disturb');
+  assert.equal((await json('/api/status-schedule', 'POST', { at, status: 'sleeping' })).status, 400);
+  assert.equal((await json('/api/status-schedule', 'POST', { at: new Date(Date.now() - 3600_000).toISOString(), status: 'busy' })).status, 400, 'a time that passed');
+  assert.equal((await json(`/api/status-schedule/${added.body.entry.id}`, 'DELETE')).status, 200);
+  assert.equal((await json(`/api/status-schedule/${added.body.entry.id}`, 'DELETE')).status, 404);
+  assert.deepEqual((await json('/api/status-schedule')).body.entries, []);
+
   assert.equal((await json('/api/unknown')).status, 404);
-  console.log('GUI: auth, overview, newest-first events, FID registration ordering, control sync, settings, alert ingress, test alert, policies and chat list passed.');
+  console.log('GUI: auth, overview, newest-first events, FID registration ordering, control sync, settings, alert ingress, test alert, policies, chat list and status schedule passed.');
 } finally { await close(); }

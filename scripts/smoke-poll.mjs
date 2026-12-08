@@ -8,6 +8,7 @@ import { loadState, readEvents } from '../src/state.mjs';
 import { createPoll, readPoll } from '../src/poll-status.mjs';
 import { cancelOrphanedAlerts, cancelPendingAlerts, PENDING_ALERTS_FILE } from '../src/delayed-alerts.mjs';
 import { readChatList } from '../src/chat-list.mjs';
+import { addStatusEntry, readStatusSchedule } from '../src/status-schedule.mjs';
 
 const config = { pollIntervalMs: 1000, alerts: { transport: 'fcm', mentionNames: ['Guy Michaely', 'Guy'] } };
 const startMs = Date.now() - 60_000, startedAt = new Date(startMs).toISOString();
@@ -217,6 +218,18 @@ const failStart = readEvents().findIndex(e => e.kind === 'started');
 assert.equal(readEvents().slice(0, failStart).filter(e => e.kind === 'error' && /Could not load the Teams chat list: Teams cache not found/.test(e.error)).length, 1);
 assert.equal(JSON.stringify(readChatList()), listBefore, 'old list kept');
 
+// A scheduled status change that is due is made between polls (status-schedule.mjs).
+{
+  const entry = addStatusEntry({ at: new Date(Date.now() + 1500).toISOString(), status: 'dnd' });
+  const set = [];
+  const scheduling = { ...failing, teamsCache: io.teamsCache, setStatus: async (availability, until) => (set.push([availability, until]), { availability, until: null }) };
+  const stopScheduling = setInterval(() => { if (set.length) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
+  await run({ io: scheduling, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopScheduling));
+  assert.deepEqual(set, [['DoNotDisturb', null]]);
+  assert.equal(readStatusSchedule().find(e => e.id === entry.id).state, 'done');
+  assert.equal(readEvents()[0].kind === 'stopped' && readEvents().some(e => e.kind === 'status_set' && e.status === 'dnd'), true);
+}
+
 // Delayed alerts: the message is logged as waiting, then the alert is sent when due.
 const delayed = { ...config, alerts: { ...config.alerts, policies: [
   { id: 'soon', name: 'Project X later', delaySeconds: 1, when: 'chat("Project X")', chats: { 'Project X': GROUP } },
@@ -251,4 +264,4 @@ assert.equal(cancelOrphanedAlerts('Monitor stopped before the alert was due'), 1
 assert.equal(readEvents().find(e => e.kind === 'alert_cancelled').text, 'left behind');
 assert.equal(delivered.length, 1);
 
-console.log('Poll loop: DM/mention alerts, self/backlog skipping, per-chat cursors across reloads, read-before-poll, read errors logged once, retries, giving up and dropping them once read, the poll window, outage dedupe, single-poll failure logging, chat list loading from the Teams cache on start, its reload interval and its failure, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');
+console.log('Poll loop: DM/mention alerts, self/backlog skipping, per-chat cursors across reloads, read-before-poll, read errors logged once, retries, giving up and dropping them once read, the poll window, outage dedupe, single-poll failure logging, chat list loading from the Teams cache on start, its reload interval and its failure, mentions(me) by user ID, delayed and cancelled alerts, a scheduled status change and stop passed.');

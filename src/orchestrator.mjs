@@ -23,6 +23,7 @@ import { cancelOrphanedAlerts, cancelPendingAlerts, scheduleAlert } from './dela
 import { chatListReloadMinutes, readChatList, rememberChats, saveChatList } from './chat-list.mjs';
 import { sendAgentAlert, sendAlert } from './alerts.mjs';
 import { agentSettings } from './agent/settings.mjs';
+import { applyDueStatus } from './status-schedule.mjs';
 
 const STOP_FILE = join(DATA_DIR, 'STOP'), HEARTBEAT_FILE = join(DATA_DIR, 'heartbeat.json');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -196,6 +197,20 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
   logEvent({ kind: 'started', pid: process.pid });
   let lastError = null, agent = null, agentFailedAt = 0;
   let chatListAt = 0, chatListLoaded = false, chatListError = null;
+  // Scheduled status changes (status-schedule.mjs), checked every second between polls.
+  const statusRetryAt = new Map();
+  let statusCheckedAt = 0, statusError = null;
+  const statusTick = async () => {
+    if (!io.setStatus || Date.now() - statusCheckedAt < 1000) return;
+    statusCheckedAt = Date.now();
+    try {
+      await applyDueStatus({ setStatus: (availability, until) => io.setStatus(availability, until), log: logEvent, retryAt: statusRetryAt });
+      statusError = null;
+    } catch (error) { // the schedule file itself; logged once until it changes
+      if (errorText(error) !== statusError) logEvent({ kind: 'error', error: `Status schedule: ${errorText(error)}` });
+      statusError = errorText(error);
+    }
+  };
   try {
     while (!stopped()) {
       try { config = await configLoader(); } catch { /* keep the last valid config */ }
@@ -245,6 +260,7 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
       // Timers, stuck detection and retries run between polls too.
       while (!stopped() && Date.now() < next) {
         if (agent) await agent.runner.tick();
+        await statusTick();
         await sleep(250);
       }
     }

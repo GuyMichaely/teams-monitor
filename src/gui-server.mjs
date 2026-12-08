@@ -28,6 +28,7 @@ import { bindNames, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, 
 import { normalize } from "./rules.mjs";
 import { CHATS_FILE, chatListReloadMinutes, readChatList } from "./chat-list.mjs";
 import { agentRoute, agentSummary } from "./agent/gui-routes.mjs";
+import { addStatusEntry, deleteStatusEntry, STATUSES, statusScheduleView } from "./status-schedule.mjs";
 
 const STOP_FILE = join(DATA_DIR, "STOP");
 const HEARTBEAT_FILE = join(DATA_DIR, "heartbeat.json");
@@ -399,6 +400,19 @@ async function route(req, res, url, { token, config }) {
     const facts = messageFacts({ chat: sample.chatName, threadId, me, meId: list?.me || null,
       message: { author: "", text: String(sample.text || ""), mentions } });
     return sendJson(res, 200, { ok: true, ...matchPolicies(bindNames(policies, list), facts) });
+  }
+  // Scheduled Teams status changes; the monitor applies them while it runs (status-schedule.mjs).
+  if (method === "GET" && path === "/api/status-schedule") {
+    return sendJson(res, 200, { entries: statusScheduleView(), statuses: Object.fromEntries(Object.entries(STATUSES).map(([key, value]) => [key, value.label])) });
+  }
+  if (method === "POST" && path === "/api/status-schedule") {
+    const body = await readJsonBody(req);
+    try { return sendJson(res, 200, { ok: true, entry: addStatusEntry(body || {}) }); }
+    catch (error) { throw httpError(error.httpCode || 500, error.message); }
+  }
+  if (method === "DELETE" && path.startsWith("/api/status-schedule/")) {
+    if (!deleteStatusEntry(decodeURIComponent(path.slice("/api/status-schedule/".length)))) throw httpError(404, "no such entry");
+    return sendJson(res, 200, { ok: true });
   }
   if (method === "GET" && path === "/api/chats") {
     const { me: _me, ...list } = readChatList() || { loadedAt: null, chats: [] };

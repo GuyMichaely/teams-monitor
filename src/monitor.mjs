@@ -24,6 +24,8 @@ import { logEvent } from './state.mjs';
  *                      (known: the name is Teams', not the newest author's or the ID)
  *   read(chat, after)  its messages after a message ID, oldest first (monitorMessage)
  *   teamsCache()       readTeamsCache(): chats, people and my ID, for the dashboard's chat list
+ *   setStatus(availability, until)  set my Teams status (null: back to automatic); resolves
+ *                      with what Teams then shows: { availability, until }
  *   stop()
  */
 export function createTeamsIO() {
@@ -56,6 +58,13 @@ export function createTeamsIO() {
       return (await api.messagesAfter(chat.threadId, after)).map(monitorMessage).filter(Boolean);
     },
     teamsCache: () => readTeamsCache(),
+    async setStatus(availability, until) {
+      await ensureTeams();
+      await api.setPresence(availability, until);
+      // Read back what Teams now shows; a status picked by hand is its forced availability.
+      const shown = auth.me() ? await api.presence(auth.me()).catch(() => null) : null;
+      return { availability: shown?.forcedAvailability?.availability || null, until: shown?.forcedAvailability?.expiry || null };
+    },
     stop: () => auth.stop(),
   };
 }

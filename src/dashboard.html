@@ -202,6 +202,18 @@
   </section>
 
   <section class="panel">
+    <div class="label">Status schedule</div>
+    <div class="row">
+      <label class="hint">At <input id="statusAt" type="datetime-local"></label>
+      <label class="hint">set <select id="statusValue"></select></label>
+      <label class="hint" id="statusUntilBox">until <input id="statusUntil" type="datetime-local"> (optional)</label>
+      <button id="addStatus" class="primary">Schedule</button>
+    </div>
+    <div class="hint" style="margin-top:6px">Your Teams status changes as if you picked it in Teams. With an end time, Teams goes back to automatic then; without one, after 7 days, as for a status picked in Teams. The monitor makes the change while it runs; one missed while it was stopped is made when it starts.</div>
+    <ul class="events" id="statusEntries" style="margin-top:6px"></ul>
+  </section>
+
+  <section class="panel">
     <div class="row" style="margin-top:0">
       <div class="tabs row" style="margin-top:0">
         <button data-filter="alerts" class="active">Alerts</button>
@@ -463,7 +475,9 @@ function eventHtml(e) {
     agent_session_ended: e.stopped ? "Agent session stopped" : "Agent session ended" + (e.summary ? ": " + e.summary : ""),
     agent_paused: "Agent paused until " + when(e.until) + ": " + e.reason,
     timer_scheduled: "Agent timer set for " + when(e.dueAt) + ": " + e.note, timer_fired: "Agent timer fired" + (e.late ? " late" : "") + ": " + e.note,
-    timer_cancelled: "Agent timer cancelled (" + e.reason + "): " + e.note, teams_signin_refresh: "Reloaded Teams to refresh its sign-in for the agent" }[e.kind];
+    timer_cancelled: "Agent timer cancelled (" + e.reason + "): " + e.note, teams_signin_refresh: "Reloaded Teams to refresh its sign-in for the agent",
+    status_set: "Set your Teams status to " + (statusLabels[e.status] || e.status) + (e.until ? " until " + when(e.until) : "") + (e.late ? " (late: the monitor wasn't running when it was due)" : ""),
+    status_skipped: "Didn't set your Teams status to " + (statusLabels[e.status] || e.status) + ": its end time passed before the monitor could" }[e.kind];
   const text = e.kind === "error" ? (e.chat ? e.chat + ": " : "") + e.error : system || e.kind;
   return '<li class="event ' + (e.kind === "error" ? "error" : "system") + '"><div class="time">' + escapeHtml(when(e.at)) + '</div><div class="text">' + escapeHtml(text) + "</div></li>";
 }
@@ -1201,6 +1215,51 @@ document.querySelectorAll("[data-setting]").forEach(input => input.onchange = as
 });
 $("dismissHandover").onclick = () => act($("dismissHandover"), async () => { await api("/api/agent/handover/dismiss", "POST"); loadAgent(); return "Dismissed."; });
 
+// ---- status schedule ----------------------------------------------------------
+
+let statusLabels = { reset: "Reset status" }, statusEntries = null;
+const localInput = ms => { const d = new Date(ms); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+// What Teams showed right after: the status and its end, or that it's automatic again.
+const AVAILABILITY = { Available: "available", Busy: "busy", DoNotDisturb: "dnd", BeRightBack: "brb", Away: "away", Offline: "offline" };
+function shownText(e) {
+  if (!e.shown) return "";
+  if (!e.shown.availability) return e.status === "reset" ? "; Teams shows your automatic status" : "";
+  return "; Teams shows " + (statusLabels[AVAILABILITY[e.shown.availability]] || e.shown.availability) + (e.shown.until ? " until " + when(e.shown.until) : "");
+}
+function statusEntryHtml(e) {
+  const label = escapeHtml(statusLabels[e.status] || e.status) + (e.until ? " until " + escapeHtml(when(e.until)) : "");
+  const result = e.state === "pending" ? (e.error ? '<div class="result fail">Not set yet, trying again every minute: ' + escapeHtml(e.error) + "</div>" : "")
+    : e.state === "done" ? '<div class="result ok">Set ' + escapeHtml(when(e.ranAt)) + shownText(e) + "</div>"
+    : '<div class="result muted">Skipped: ' + escapeHtml(e.detail || "") + "</div>";
+  return '<li class="event"><div class="time">' + escapeHtml(when(e.at)) + '</div><div class="text"><div class="row" style="margin:0;justify-content:space-between">' +
+    "<span>" + label + '</span><button class="icon" data-delete-status="' + escapeHtml(e.id) + '" title="' + (e.state === "pending" ? "Cancel" : "Remove from the list") + '">✕</button></div>' + result + "</div></li>";
+}
+async function loadStatusSchedule() {
+  const r = await api("/api/status-schedule");
+  if (!statusEntries) {
+    $("statusValue").innerHTML = Object.entries(r.statuses).map(([key, label]) => '<option value="' + escapeHtml(key) + '">' + escapeHtml(label) + "</option>").join("");
+    $("statusAt").value = localInput(Date.now() + 3600_000 - Date.now() % 3600_000); // the next full hour
+  }
+  statusLabels = r.statuses;
+  if (JSON.stringify(r.entries) === JSON.stringify(statusEntries)) return;
+  statusEntries = r.entries;
+  $("statusEntries").innerHTML = r.entries.length ? r.entries.map(statusEntryHtml).join("") : '<li class="empty">Nothing scheduled.</li>';
+  $("statusEntries").querySelectorAll("[data-delete-status]").forEach(button => button.onclick = () => act(button, async () => {
+    await api("/api/status-schedule/" + encodeURIComponent(button.dataset.deleteStatus), "DELETE");
+    await loadStatusSchedule();
+    return "Removed.";
+  }));
+}
+$("statusValue").onchange = () => { $("statusUntilBox").hidden = $("statusValue").value === "reset"; };
+$("addStatus").onclick = () => act($("addStatus"), async () => {
+  const at = new Date($("statusAt").value), until = $("statusUntil").value && $("statusValue").value !== "reset" ? new Date($("statusUntil").value) : null;
+  if (!Number.isFinite(at.getTime())) throw new Error("Choose when to set the status.");
+  await api("/api/status-schedule", "POST", { at: at.toISOString(), status: $("statusValue").value, until: until && until.toISOString() });
+  $("statusUntil").value = "";
+  await loadStatusSchedule();
+  return "Scheduled.";
+});
+
 let refreshing = false, refreshQueued = false;
 async function refresh() {
   if (refreshing) { refreshQueued = true; return; } // e.g. a run picked mid-refresh
@@ -1211,6 +1270,7 @@ async function refresh() {
     renderSessions(list);
     const e = await api("/api/events?limit=300" + (viewSession ? "&session=" + encodeURIComponent(viewSession) : ""));
     renderOverview(o);
+    if (tabNow() === "main") loadStatusSchedule().catch(() => {});
     const changed = JSON.stringify(e) !== JSON.stringify(events);
     events = e;
     if (changed) renderEvents();

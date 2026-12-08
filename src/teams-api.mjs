@@ -7,6 +7,8 @@
 //   chat service  https://teams.cloud.microsoft/api/chatsvc/<region>/v1/...
 //   search        https://substrate.office.com/searchservice/api/v2/query
 //   files         https://<org>-my.sharepoint.com/_api/v2.0/... (OneDrive "Microsoft Teams Chat Files")
+//   presence      https://presence.teams.microsoft.com/v1/... (my status; read from Teams' client
+//                 code and tried on December 7, 2026)
 
 import { randomUUID } from 'node:crypto';
 
@@ -16,6 +18,9 @@ export class TeamsApiError extends Error {
 
 const enc = encodeURIComponent;
 const TEAMS_HOST = /^https:\/\/([a-z0-9-]+\.)*teams\.(microsoft\.com|cloud\.microsoft)\//i;
+// Teams' presence service. Teams on the web calls it through teams.cloud.microsoft/ups/<region>
+// only when it loads, so the monitor uses its global address, with the mt token (as Teams does).
+const PRESENCE = 'https://presence.teams.microsoft.com';
 
 export function createTeamsApi({ auth, timeoutMs = 30_000 }) {
   // A missing or expired token reloads Teams; callers needing it meanwhile share that one reload.
@@ -165,6 +170,21 @@ export function createTeamsApi({ auth, timeoutMs = 30_000 }) {
       };
       const { value } = await request('substrate', 'POST', '/searchservice/api/v2/query', { body });
       return (value?.EntitySets || []).flatMap(set => set.ResultSets || []).flatMap(set => set.Results || []);
+    },
+
+    // ---- my status, as Teams' status menu sets it -------------------------------------------
+    /**
+     * Set my availability (Available, Busy, DoNotDisturb, BeRightBack, Away or Offline) until a
+     * time (ISO), or for Teams' default of 7 days; null resets it to automatic.
+     */
+    async setPresence(availability, until = null) {
+      const body = availability ? { availability, ...(availability === 'Offline' ? { activity: 'OffWork' } : {}), ...(until ? { desiredExpirationTime: new Date(until).toISOString() } : {}) } : undefined;
+      await request('mt', 'PUT', '/v1/me/forceavailability/', { base: PRESENCE, body, headers: { 'content-type': 'application/json', 'x-ms-client-user-agent': 'Teams-V2-Web' } });
+    },
+    /** A user's presence: { availability, activity, forcedAvailability?: { availability, expiry } }. */
+    async presence(userId) {
+      const { value } = await request('mt', 'POST', '/v1/presence/getpresence/', { base: PRESENCE, body: [{ mri: userId }], headers: { 'x-ms-client-user-agent': 'Teams-V2-Web' } });
+      return value?.[0]?.presence || null;
     },
 
     // ---- files: OneDrive's own API (SharePoint v2.0), as Teams on the web calls it ----

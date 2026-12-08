@@ -71,6 +71,10 @@ A message alerts when **any** enabled policy matches it: once, after the **short
 
 Saving binds each `chat("Name")` to Teams' chat ID (`chats`), so a renamed chat keeps matching and the editor shows its new name; a name several chats share, or one not in the list, matches by name. It binds each `mentions("Name")` to a Teams user ID (`people`) the same way; a name the people list doesn't have, or shares between several people, matches only the exact mention label, and the editor warns about it. Completion uses `data/chats.json`: the full Teams chat list in Teams' order (most recent first); chats only Teams' local cache knows (hidden and meeting chats, and channels named "Team > Channel", newest first); people with their user IDs (DM contacts first, then everyone in Teams' cached chats and messages); and my own user ID. The monitor reloads it from Teams' cache when it starts and every `chatListReloadMinutes` (config, default 5; shown on the dashboard's **Setup** tab), and keeps it in step between reloads with the chats each poll sees changed: a new chat (one you just started included) is added, a renamed one takes its new name, and one with a new message moves to the top. **Try a message** updates as you type and shows which policies a sample message (chat, text, and mentions such as `me, Dana Cohen`) would match, including an unsaved edit.
 
+## Status schedule
+
+The dashboard's **Status schedule** panel (Main tab) sets your Teams status at a time you choose: Available, Busy, Do not disturb, Be right back, Appear away, Appear offline, or Reset status (back to automatic). Entries are one-time. Each can have an end time, when Teams goes back to automatic; without one Teams keeps it for 7 days, as for a status picked in Teams. The monitor makes the change while it runs, with the same request as Teams' own status menu (nothing is clicked), and shows what Teams then reports. An entry that came due while the monitor was stopped is made when it starts, unless a later entry is due too (only the latest is made) or its end time has passed. A failed attempt is shown on the entry and tried again every minute. Entries are in `data/status-schedule.json`; finished ones stay listed for a week.
+
 ## Agent mode
 
 Switch **Mode** to **Agent** on the Main tab (with a **permission set**, and **Dry run** to try it safely). The agent starts with the next poll; switching back to Policies stops it, and messages it hadn't finished go to the policies.
@@ -105,6 +109,7 @@ src/
   policies.mjs       Alert policies: validation, matching, chat ID bindings, defaults.
   policy-lang.mjs    The condition language (parser, evaluator, completion helpers); also served to the dashboard.
   delayed-alerts.mjs Alerts waiting for a policy's delay (data/pending-alerts.json for cancellation logs).
+  status-schedule.mjs  Scheduled Teams status changes (data/status-schedule.json), applied between polls.
   chat-list.mjs      Chats, people and my user ID for the policy editor (data/chats.json).
   rules.mjs          Chat kind from Teams' chat ID; own-message detection.
   alerts.mjs         FCM + WebSocket delivery: preferred first, then the other, same alertId.
