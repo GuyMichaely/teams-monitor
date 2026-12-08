@@ -7,10 +7,5 @@ config/config.yaml
 config/config.yaml.*.tmp
 config/fcm-service-account.json
 android-app/app/google-services.json
-# Leftover private files from the archived agentic system.
-config/config.yaml.automation.bak
-context/user-profile.md
-automation/policy.ts
-automation/policy.ts.*.ts
 # Test tenant: isolated browser profiles, config and data.
 test-home/

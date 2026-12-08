@@ -76,39 +76,31 @@ export async function ensureTeams(port = teamsPort()) {
 }
 
 /**
- * Find the main Teams app window (has the chat rail or an open chat), connect to
- * it, and return the session. Starts the window if it isn't reachable.
+ * Connect to the Teams page in the monitor's window, to run read-only code in it (Teams'
+ * local cache). Starts the window if it isn't reachable. Any loaded Teams page will do:
+ * they share one cache, and nothing here depends on what the page shows.
  */
-export async function getChatSession(port = teamsPort()) {
-  if (!(await listTargets(port))?.some(isTeamsPage)) {
-    await ensureTeams(port);
-  }
-  // Find the main app window. After a (re)launch the UI takes a while to render
-  // the rail, so poll rather than failing on the first empty check.
+export async function teamsPageSession(port = teamsPort()) {
+  await ensureTeams(port);
+  // A page that is reloading (a token refresh) refuses for a moment; try again briefly.
   const deadline = Date.now() + 5000;
   for (;;) {
-    const pages = ((await listTargets(port)) || []).filter(isTeamsPage);
-    for (const p of pages) {
+    for (const page of ((await listTargets(port)) || []).filter(isTeamsPage)) {
       let c;
       try {
-        c = connect(p.webSocketDebuggerUrl);
+        c = connect(page.webSocketDebuggerUrl);
         await c.ready;
-        await c.send("Runtime.enable");
-        const r = await c.send("Runtime.evaluate", {
-          expression: `!!(document.querySelector('[data-tid="ckeditor"]') || document.querySelector('[role="treeitem"]'))`,
-          returnByValue: true,
-        });
-        if (r?.result?.value === true) return c;
+        const r = await c.send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true });
+        if (r?.result?.value === "complete") return c;
         c.close();
       } catch {
         c?.close();
-        // Page mid-reload — skip it this round.
       }
     }
     if (Date.now() > deadline) break;
     await sleep(250);
   }
-  throw new Error("No Teams app window was found (no chat rail, no open chat).");
+  throw new Error("The monitor's Teams page didn't finish loading.");
 }
 
 export async function evalOnPage(session, expression) {

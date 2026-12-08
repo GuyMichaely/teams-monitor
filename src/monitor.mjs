@@ -8,7 +8,7 @@
 // Until December 7, 2026 the monitor clicked through Teams' chat list (Unread filter,
 // opening each chat, "Mark as read"); a minimized window stopped that from working.
 
-import { ensureTeams, getChatSession, evalOnPage } from './teams.mjs';
+import { ensureTeams, teamsPageSession, evalOnPage } from './teams.mjs';
 import { createTeamsAuth } from './teams-auth.mjs';
 import { createTeamsApi } from './teams-api.mjs';
 import { readChatList } from './chat-list.mjs';
@@ -141,7 +141,7 @@ export async function readTeamsCacheInDocument() {
 
 /** Teams' local cache: { me, chats: [{ name, threadId }], people: [{ id, name }] }. */
 export async function readTeamsCache(port) {
-  const session = await getChatSession(port);
+  const session = await teamsPageSession(port);
   try { return await evalOnPage(session, `(${readTeamsCacheInDocument})()`); }
   finally { session.close(); }
 }

@@ -7,7 +7,7 @@
 // replyChainId] with an index on [conversationId, latestDeliveryTime]; each chain's
 // messageMap holds its messages. Chats are in conversation-manager.
 
-import { getChatSession, evalOnPage } from '../teams.mjs';
+import { teamsPageSession, evalOnPage } from '../teams.mjs';
 
 // ---- functions evaluated in the Teams page (they must be self-contained) ----------
 
@@ -113,7 +113,7 @@ export async function cacheQueryInDocument(op, args) {
 
 /** Run a cache query in the Teams page. */
 export async function cacheQuery(op, args = {}, port) {
-  const session = await getChatSession(port);
+  const session = await teamsPageSession(port);
   try { return await evalOnPage(session, `(${cacheQueryInDocument})(${JSON.stringify(op)}, ${JSON.stringify(args)})`); }
   finally { session.close(); }
 }
