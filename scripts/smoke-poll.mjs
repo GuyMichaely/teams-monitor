@@ -7,7 +7,7 @@ import { pollOnce, run } from '../src/orchestrator.mjs';
 import { loadState, readEvents } from '../src/state.mjs';
 import { createPoll, readPoll } from '../src/poll-status.mjs';
 import { cancelOrphanedAlerts, cancelPendingAlerts, PENDING_ALERTS_FILE } from '../src/delayed-alerts.mjs';
-import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from '../src/chat-list.mjs';
+import { readChatList } from '../src/chat-list.mjs';
 
 const config = { pollIntervalMs: 1000, alerts: { transport: 'fcm', mentionNames: ['Guy Michaely', 'Guy'] } };
 const startMs = Date.now() - 60_000, startedAt = new Date(startMs).toISOString();
@@ -147,8 +147,9 @@ assert.equal((await readPoll()).status, 'completed');
 // A single failed poll (Teams stalling for a moment) is still logged, then its recovery.
 let blipCalls = 0;
 const ZOE = '19:zoe@thread.v2';
-const blip = { ...io, chatList: async () => [{ name: 'Zoe Group', threadId: ZOE }, { name: 'Alex Smith', threadId: DM }, { name: 'Guy Michaely (You)', threadId: '48:notes' }],
-  teamsCache: async () => ({ me: ME, chats: [{ name: 'Old standup', threadId: '19:meeting_a@thread.v2' }, { name: 'Zoe Group', threadId: ZOE }], people: [{ id: '8:orgid:dana', name: 'Dana Levi' }, { id: ME, name: 'Guy Michaely' }] }),
+let cacheReads = 0;
+const blip = { ...io, teamsCache: async () => (cacheReads++, { me: ME, chats: [{ name: 'Zoe Group', threadId: ZOE }, { name: 'Old standup', threadId: '19:meeting_a@thread.v2' },
+    { name: 'Alex Smith', threadId: DM }, { name: 'Guy Michaely (You)', threadId: '48:notes' }], people: [{ id: '8:orgid:dana', name: 'Dana Levi' }, { id: ME, name: 'Guy Michaely' }] }),
   unread: async () => { blipCalls++; if (blipCalls === 1) throw Error('Teams blinked'); return []; } };
 const stopBlip = setInterval(() => { if (blipCalls >= 3) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
 await run({ io: blip, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopBlip));
@@ -157,14 +158,15 @@ const blipEvents = readEvents().slice(0, blipStart);
 assert.equal(blipEvents.filter(e => e.kind === 'error' && /Teams blinked/.test(e.error)).length, 1, JSON.stringify(blipEvents));
 assert.equal(blipEvents.filter(e => e.kind === 'recovered').length, 1, JSON.stringify(blipEvents));
 
-// With no chat list yet, the first run loads it from Teams in Teams' order; the self-chat is left out.
+// The run loads the chat list from Teams' cache when it starts (once in a three-poll run: the next load is minutes away),
+// in Teams' order; meeting chats go with the other chats, and the self-chat is left out.
+assert.equal(cacheReads, 1);
 assert.deepEqual(readChatList().chats.map(c => [c.name, c.kind]), [['Zoe Group', 'group'], ['Alex Smith', 'dm']]);
 assert(blipEvents.some(e => e.kind === 'chats_loaded' && e.count === 2 && e.otherChats === 1 && e.people === 1));
-// Teams' cache adds chats outside its chat list, people with user IDs (never me), and my ID.
+// People with user IDs (never me), and my ID.
 assert.deepEqual(readChatList().otherChats.map(c => c.name), ['Old standup']);
 assert.deepEqual(readChatList().people, [{ id: '8:orgid:dana', name: 'Dana Levi' }]);
 assert.equal(readChatList().me, ME);
-assert(!chatListRequested(), 'the request is cleared once loaded');
 // Chats seen unread while polling move to the top (new ones are added), as in Teams.
 await pollOnce({ config, state: await loadState(), startedAt, io, deliver, poll: createPoll(1000) });
 assert.deepEqual(readChatList().chats.map(c => c.name), ['Alex Smith', 'Project X', 'Broken', 'Zoe Group']);
@@ -179,21 +181,24 @@ assert.deepEqual(byId['@GM look'], ['Mentions of me']);
 assert.deepEqual(byId['@Guy (the other one) look'], ['My name']);
 assert.deepEqual(delivered.map(a => a.text), ['@GM look', '@Guy (the other one) look']);
 
-// Cancelling a reload (the dashboard deletes the request) stops the load and keeps the old list.
+// chatListReloadMinutes (config) sets how often it is reloaded: here every poll. Only the run's first load is logged.
+cacheReads = 0;
+let quickPolls = 0;
+const quick = { ...blip, unread: async () => (quickPolls++, []) };
+const stopQuick = setInterval(() => { if (quickPolls >= 3) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
+await run({ io: quick, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000, chatListReloadMinutes: 0.001 }) }).finally(() => clearInterval(stopQuick));
+assert.equal(cacheReads, 3, 'reloaded before each of the three polls');
+const quickStart = readEvents().findIndex(e => e.kind === 'started');
+assert.equal(readEvents().slice(0, quickStart).filter(e => e.kind === 'chats_loaded').length, 1);
+
+// A chat list that can't be loaded is logged once; polling goes on and the old list is kept.
 const listBefore = JSON.stringify(readChatList());
-requestChatList();
-let sawCancel = false;
-const cancelling = { ...io, unread: async () => [], chatList: async cancelled => {
-  assert.equal(cancelled(), false);
-  clearChatListRequest();
-  sawCancel = cancelled();
-  throw Object.assign(Error('Chat list reload cancelled'), { cancelled: true });
-} };
-const stopCancel = setInterval(() => { if (sawCancel) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
-await run({ io: cancelling, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopCancel));
-assert.equal(sawCancel, true);
-assert.equal(readEvents()[1].kind, 'chats_cancelled', JSON.stringify(readEvents().slice(0, 3)));
-assert(!readEvents().slice(0, 3).some(e => e.kind === 'error'), 'a cancel is not an error');
+let failingPolls = 0;
+const failing = { ...io, unread: async () => (failingPolls++, []), teamsCache: async () => { throw Error('Teams cache not found'); } };
+const stopFailing = setInterval(() => { if (failingPolls >= 2) writeFileSync(join(DATA_DIR, 'STOP'), 'stop'); }, 20);
+await run({ io: failing, deliver, configLoader: async () => ({ ...config, pollIntervalMs: 1000 }) }).finally(() => clearInterval(stopFailing));
+const failStart = readEvents().findIndex(e => e.kind === 'started');
+assert.equal(readEvents().slice(0, failStart).filter(e => e.kind === 'error' && /Could not load the Teams chat list: Teams cache not found/.test(e.error)).length, 1);
 assert.equal(JSON.stringify(readChatList()), listBefore, 'old list kept');
 
 // Delayed alerts: the message is logged as waiting, then the alert is sent when due.
@@ -230,4 +235,4 @@ assert.equal(cancelOrphanedAlerts('Monitor stopped before the alert was due'), 1
 assert.equal(readEvents().find(e => e.kind === 'alert_cancelled').text, 'left behind');
 assert.equal(delivered.length, 1);
 
-console.log('Poll loop: DM/mention alerts, self/backlog skipping, per-chat cursors across reloads, read-before-poll, read errors logged once, retries, giving up and dropping them once read, the poll window, outage dedupe, single-poll failure logging, chat list loading in Teams order with the Teams cache and cancelling, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');
+console.log('Poll loop: DM/mention alerts, self/backlog skipping, per-chat cursors across reloads, read-before-poll, read errors logged once, retries, giving up and dropping them once read, the poll window, outage dedupe, single-poll failure logging, chat list loading from the Teams cache on start, its reload interval and its failure, mentions(me) by user ID, delayed and cancelled alerts and stop passed.');

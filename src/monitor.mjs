@@ -22,8 +22,7 @@ import { logEvent } from './state.mjs';
  *   unread(since)      unread chats updated since a time (ms), newest first:
  *                      [{ name, threadId, latestId, readUpTo }]
  *   read(chat, after)  its messages after a message ID, oldest first (monitorMessage)
- *   chatList()         Teams' chat list, most recent first, from its cache: [{ name, threadId }]
- *   teamsCache()       readTeamsCache()
+ *   teamsCache()       readTeamsCache(): chats, people and my ID, for the dashboard's chat list
  *   stop()
  */
 export function createTeamsIO() {
@@ -52,8 +51,6 @@ export function createTeamsIO() {
     async read(chat, after) {
       return (await api.messagesAfter(chat.threadId, after)).map(monitorMessage).filter(Boolean);
     },
-    // The picker's chat list is one-on-one and group chats; meeting chats and channels are kept apart (otherChats).
-    chatList: async () => (await readTeamsCache()).chats.filter(chat => ['dm', 'group'].includes(chatKind(chat.threadId))),
     teamsCache: () => readTeamsCache(),
     stop: () => auth.stop(),
   };

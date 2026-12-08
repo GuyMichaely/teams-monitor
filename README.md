@@ -27,6 +27,7 @@ The previous agentic system (LLM policy, scheduling, presence, Cloudflare Worker
 
 ```yaml
 pollIntervalMs: 15000
+chatListReloadMinutes: 5     # how often the dashboard's chat list is reloaded from Teams
 gui: { port: 8090, host: 127.0.0.1, authTokenEnv: GUI_TOKEN }
 alerts:
   transport: fcm            # preferred; the other transport is tried if it fails
@@ -68,7 +69,7 @@ alerts:
 
 A message alerts when **any** enabled policy matches it: once, after the **shortest** delay among the matching policies. There is no priority between policies; exceptions go inside a condition with **!**. A delayed alert is sent when due even if I read the message meanwhile; stopping the monitor cancels alerts that aren't due yet (logged, never resent). My own messages never alert, whatever the policies say.
 
-Saving binds each `chat("Name")` to Teams' chat ID (`chats`), so a renamed chat keeps matching and the editor shows its new name; a name several chats share, or one not in the list, matches by name. It binds each `mentions("Name")` to a Teams user ID (`people`) the same way; a name the people list doesn't have, or shares between several people, matches only the exact mention label, and the editor warns about it. Completion uses `data/chats.json`: the full Teams chat list in Teams' order (most recent first); chats only Teams' local cache knows (hidden and meeting chats, and channels named "Team > Channel", newest first); people with their user IDs (DM contacts first, then everyone in Teams' cached chats and messages); and my own user ID. The monitor loads it on its first run and when **Reload chat list** is clicked on the dashboard's **Setup** tab, and moves chats it sees unread while polling to the top. Polling waits while the list loads; a reload can be cancelled, keeping the old list. **Try a message** updates as you type and shows which policies a sample message (chat, text, and mentions such as `me, Dana Cohen`) would match, including an unsaved edit.
+Saving binds each `chat("Name")` to Teams' chat ID (`chats`), so a renamed chat keeps matching and the editor shows its new name; a name several chats share, or one not in the list, matches by name. It binds each `mentions("Name")` to a Teams user ID (`people`) the same way; a name the people list doesn't have, or shares between several people, matches only the exact mention label, and the editor warns about it. Completion uses `data/chats.json`: the full Teams chat list in Teams' order (most recent first); chats only Teams' local cache knows (hidden and meeting chats, and channels named "Team > Channel", newest first); people with their user IDs (DM contacts first, then everyone in Teams' cached chats and messages); and my own user ID. The monitor reloads it from Teams' cache when it starts and every `chatListReloadMinutes` (config, default 5; shown on the dashboard's **Setup** tab), and moves chats it sees unread while polling to the top. **Try a message** updates as you type and shows which policies a sample message (chat, text, and mentions such as `me, Dana Cohen`) would match, including an unsaved edit.
 
 ## Agent mode
 

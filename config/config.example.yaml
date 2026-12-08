@@ -1,5 +1,7 @@
 # Copied to the gitignored config/config.yaml on first run. Keep secrets out of this file.
 pollIntervalMs: 15000
+# Minutes between reloads of the dashboard's Teams chat list (also loaded when the monitor starts).
+chatListReloadMinutes: 5
 gui:
   port: 8090
   host: 127.0.0.1

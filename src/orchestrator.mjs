@@ -20,7 +20,7 @@ import { createPoll } from './poll-status.mjs';
 import { isSelf } from './rules.mjs';
 import { matchPolicies, messageFacts, policiesOf } from './policies.mjs';
 import { cancelOrphanedAlerts, cancelPendingAlerts, scheduleAlert } from './delayed-alerts.mjs';
-import { chatListRequested, clearChatListRequest, readChatList, rememberChats, requestChatList, saveChatList } from './chat-list.mjs';
+import { chatListReloadMinutes, readChatList, rememberChats, saveChatList } from './chat-list.mjs';
 import { sendAgentAlert, sendAlert } from './alerts.mjs';
 import { agentSettings } from './agent/settings.mjs';
 
@@ -74,6 +74,8 @@ export async function teamsIO() {
 // How far back each poll asks Teams for updated chats, beyond the last poll's start:
 // clocks differ, and a message's arrival time is the server's.
 const OVERLAP_MS = 60_000;
+// A chat list load that failed is tried again after a minute.
+const CHAT_LIST_RETRY_MS = 60_000;
 
 /**
  * One pass over the chats with unread messages. Only messages past what I have read and
@@ -189,7 +191,8 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
   startEventSession(); // each run logs to its own file
   cancelOrphanedAlerts(CANCELLED); // a crash or kill left these behind
   logEvent({ kind: 'started', pid: process.pid });
-  let lastError = null, chatListTried = false, agent = null, agentFailedAt = 0;
+  let lastError = null, agent = null, agentFailedAt = 0;
+  let chatListAt = 0, chatListLoaded = false, chatListError = null;
   try {
     while (!stopped()) {
       try { config = await configLoader(); } catch { /* keep the last valid config */ }
@@ -206,24 +209,20 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
       }
       // Only a real polling pass refreshes the heartbeat.
       try { writeFileSync(HEARTBEAT_FILE, JSON.stringify({ ...owner, at: new Date().toISOString() }) + '\n'); } catch {}
-      // The dashboard's chat picker asks for the full list (from Teams' cache); load it once per run if missing.
-      if (io.chatList && !chatListTried && !readChatList()) requestChatList();
-      if (io.chatList && chatListRequested()) {
-        chatListTried = true;
-        // The dashboard cancels by deleting the request; the old list is kept.
+      // The dashboard's chat list (chats, people, my ID) from Teams' cache, when the run
+      // starts and every chatListReloadMinutes. Logged on the run's first load and after a
+      // failure; an error is logged once until it changes.
+      const chatListWaitMs = chatListError ? CHAT_LIST_RETRY_MS : chatListReloadMinutes(config) * 60_000;
+      if (io.teamsCache && Date.now() - chatListAt >= chatListWaitMs) {
+        chatListAt = Date.now();
         try {
-          const rows = await io.chatList(() => !chatListRequested() || stopped());
-          // People and cache-only chats; the chat list is still saved if this fails.
-          let cache = null;
-          if (io.teamsCache) try { cache = await io.teamsCache(); }
-          catch (error) { logEvent({ kind: 'error', error: `Could not read people and other chats from Teams' cache: ${errorText(error)}` }); }
-          const saved = saveChatList(rows, cache);
-          logEvent({ kind: 'chats_loaded', count: saved.chats, otherChats: saved.otherChats, people: saved.people });
+          const saved = saveChatList(await io.teamsCache());
+          if (!chatListLoaded || chatListError) logEvent({ kind: 'chats_loaded', count: saved.chats, otherChats: saved.otherChats, people: saved.people });
+          chatListLoaded = true; chatListError = null;
+        } catch (error) {
+          if (errorText(error) !== chatListError) logEvent({ kind: 'error', error: `Could not load the Teams chat list: ${errorText(error)}` });
+          chatListError = errorText(error);
         }
-        catch (error) {
-          if (error.cancelled) logEvent({ kind: 'chats_cancelled' });
-          else logEvent({ kind: 'error', error: `Could not load the Teams chat list: ${errorText(error)}` });
-        } finally { clearChatListRequest(); }
       }
       const poll = createPoll(intervalMs);
       let failure;
@@ -247,7 +246,6 @@ export async function run({ io, deliver = sendAlert, deliverAgent = sendAgentAle
       }
     }
   } finally {
-    clearChatListRequest(); // nothing will load it until the monitor starts again
     // A deliberate stop: the user has taken over (waiting approvals and timers are cancelled).
     if (agent) await agent.stop(CANCELLED_AGENT).catch(error => logEvent({ kind: 'error', error: `Stopping the agent: ${errorText(error)}` }));
     await cancelPendingAlerts(CANCELLED);

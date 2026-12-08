@@ -91,19 +91,6 @@
   .chip.policy-chip { background: #3b2f12; color: var(--warn); }
   details.try { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
   details summary { cursor: pointer; color: var(--muted); }
-  /* The reload button's labels share one grid cell, so it keeps its width when they swap. */
-  button.reload { display: inline-grid; }
-  button.reload > span { grid-area: 1 / 1; visibility: hidden; }
-  button.reload > .idle, button.reload.loading > .busy { visibility: visible; }
-  button.reload.loading > .idle { visibility: hidden; }
-  button.reload.loading { border-color: #2c6a98; }
-  button.reload .busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (hover: hover) {
-    button.reload.loading:hover { border-color: var(--bad); color: var(--bad); }
-    button.reload.loading:hover > .busy { visibility: hidden; }
-    button.reload.loading:hover > .cancel { visibility: visible; }
-  }
   .chat-list { list-style: none; margin: 8px 0 0; padding: 0; columns: 2 260px; }
   .chat-list li { padding: 2px 0; break-inside: avoid; }
   /* Agent */
@@ -310,7 +297,6 @@
   <section class="panel">
     <div class="panel-head">
       <div class="label">Teams chat list</div>
-      <button id="reloadChats" class="reload"><span class="idle">Reload chat list</span><span class="busy">Reloading chat list…</span><span class="cancel">Cancel, keep current list</span></button>
     </div>
     <div class="value" id="chatListState" style="margin-top:6px">Loading…</div>
     <details style="margin-top:10px">
@@ -360,7 +346,7 @@ const CATEGORIES = ["alerts", "errors", "log"];
 let filters = new Set(CATEGORIES), events = [], overviewData = null, lastCompletedAt = null;
 // Which monitor run's log is shown: "" follows the latest run.
 let viewSession = "", sessions = [];
-let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], otherChats: [], people: [], loadedAt: null };
+let policies = [], usingDefaults = false, maxDelay = 86400, editing = null, chatList = { chats: [], otherChats: [], people: [], loadedAt: null }, chatListChangedAt, chatListReloadEvery = 5;
 
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const when = iso => {
@@ -392,9 +378,7 @@ function renderPoll() {
   if (p.completedAt) lastCompletedAt = p.completedAt;
   let text = lastCompletedAt ? "Last poll " + when(lastCompletedAt) : "";
   const running = overviewData.orchestrator.running;
-  if (running && overviewData.chatListLoading) {
-    text += (text ? " · " : "") + "paused while the chat list loads";
-  } else if (!p.completedAt && running) {
+  if (!p.completedAt && running) {
     // Mid-poll: keep the previous time; the per-second tick refetches until it finishes.
     text += text ? " · polling now" : "Polling now";
     refresh();
@@ -423,7 +407,10 @@ function renderOverview(o) {
   $("deliveryDetail").textContent = "FCM " + (d.fcmConfigured ? (d.fcmRegisteredAt ? "ready" : "configured, phone not registered") : "not configured") +
     " · " + d.phonesConnected + " phone" + (d.phonesConnected === 1 ? "" : "s") + " on WebSocket";
   if (document.activeElement !== $("transport")) $("transport").value = d.primaryTransport;
-  if (o.chatListLoading && !chatList.requested) loadChats().catch(() => {}); // e.g. the monitor's first-run load
+  // The monitor reloads the chat list every chatListReloadMinutes: reread it when it changed.
+  if (o.chatListChangedAt !== chatListChangedAt || o.chatListReloadMinutes !== chatListReloadEvery) {
+    chatListChangedAt = o.chatListChangedAt; chatListReloadEvery = o.chatListReloadMinutes; loadChats().catch(() => {});
+  }
   renderAgentSummary(o.agent);
 }
 
@@ -470,7 +457,7 @@ function eventHtml(e) {
   if (e.kind === "agent_stuck") return agentHtml(e, e.action + " after " + e.tool + " ran " + e.minutes + " min", "", [], "error");
   const system = { started: "Monitor started", stopped: "Monitor stopped", recovered: e.message,
     log_continued: "Log continued in a new file (the previous one reached 10 MB)",
-    chats_loaded: "Loaded " + e.count + " chats from Teams" + (e.people === undefined ? "" : ", " + e.otherChats + " more from its cache, and " + e.people + " people"), chats_cancelled: "Chat list reload cancelled; kept the previous list",
+    chats_loaded: "Loaded " + e.count + " chats from Teams" + (e.people === undefined ? "" : ", " + e.otherChats + " more from its cache, and " + e.people + " people"),
     agent_mode: e.on ? "Agent mode on" : "Agent mode off: the policies handle messages",
     agent_session_started: "Agent session started" + (e.messages ? " · " + e.messages + " message" + (e.messages === 1 ? "" : "s") : "") + (e.timers?.length ? " · timer " + e.timers.join(", ") : "") + (e.attempt > 1 ? " · attempt " + e.attempt : "") + (e.dryRun ? " · dry run" : ""),
     agent_session_ended: e.stopped ? "Agent session stopped" : "Agent session ended" + (e.summary ? ": " + e.summary : ""),
@@ -823,50 +810,11 @@ async function loadChats() {
   chatList = await api("/api/chats");
   $("chatOptions").replaceChildren(...allChats().map(chat => el("option", { value: chat.name }, chatKindLabel(chat))));
   $("chatListState").textContent = chatList.loadedAt ? chatList.chats.length + " chats, " + chatList.otherChats.length + " more from Teams' cache, "
-    + chatList.people.length + " people · loaded " + when(chatList.loadedAt) : "Not loaded yet";
+    + chatList.people.length + " people · loaded " + when(chatList.loadedAt) + " (the monitor reloads it every " + chatListReloadEvery + " minute" + (chatListReloadEvery === 1 ? "" : "s") + ")" : "Not loaded yet: the monitor loads it when it runs";
   $("chatListSummary").textContent = "Show chats (" + chatList.chats.length + ")";
   $("chatListItems").replaceChildren(...chatList.chats.map(chat =>
     el("li", {}, chat.name, KIND_LABELS[chat.kind] ? el("span", { class: "chip" }, KIND_LABELS[chat.kind]) : null)));
-  renderReload();
-  if (chatList.requested) watchReload();
   scheduleTry();
-}
-
-// ---- chat list reload ---------------------------------------------------------
-// While the monitor loads the list the button reads "Reloading…"; hovering turns it
-// into Cancel (on touch screens a tap cancels). The request file is the job: the
-// monitor stops when the dashboard deletes it.
-let watching = false, reloadBefore, reloadCancelled = false;
-function renderReload() {
-  const loading = !!chatList.requested;
-  $("reloadChats").classList.toggle("loading", loading);
-  $("reloadChats").title = loading ? "Cancel and keep the current list" : "";
-}
-async function watchReload() {
-  if (watching) return;
-  watching = true;
-  try {
-    do { await new Promise(resolve => setTimeout(resolve, 1000)); await loadChats(); } while (chatList.requested);
-  } catch { /* the next refresh retries */ }
-  finally { watching = false; }
-  if (reloadCancelled) { reloadCancelled = false; return; }
-  if (reloadBefore === undefined) return;
-  stickyNotice(chatList.loadedAt !== reloadBefore ? "Loaded " + chatList.chats.length + " chats and " + chatList.people.length + " people from Teams." : "The chat list didn't load; see Errors on the Main tab.");
-  reloadBefore = undefined;
-}
-async function reloadClicked() {
-  try {
-    if (chatList.requested) {
-      reloadCancelled = true; reloadBefore = undefined;
-      await api("/api/chats/cancel", "POST");
-      chatList.requested = false; renderReload();
-      stickyNotice("Reload cancelled; kept the current chat list.");
-    } else {
-      await api("/api/chats/refresh", "POST");
-      reloadBefore = chatList.loadedAt; reloadCancelled = false;
-      chatList.requested = true; renderReload(); watchReload();
-    }
-  } catch (error) { stickyNotice(error.message); }
 }
 
 // Reruns shortly after any change to the sample, the policies or the draft being edited.
@@ -1309,7 +1257,6 @@ $("addPolicy").onclick = () => startEdit(-1);
 $("tryChat").oninput = scheduleTry;
 $("tryText").oninput = scheduleTry;
 $("tryMentions").oninput = scheduleTry;
-$("reloadChats").onclick = reloadClicked;
 let agentTabLoaded = false;
 function showTab() {
   const tab = tabNow();

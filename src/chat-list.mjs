@@ -4,19 +4,24 @@
 //   people      [{ id, name }]: Teams user IDs for mentions("Name"), DM contacts first
 //   me          my Teams user ID
 //
-// Only the monitor process talks to Teams, so the dashboard asks for a reload by
-// writing a request file; the monitor loads the list between polls (polling waits
-// meanwhile). Deleting the request file cancels a reload in progress and keeps the
-// old list. Chats keep Teams' order (most recent activity first); chats seen unread
-// while polling move to the top, as they do in Teams.
+// The monitor loads it from Teams' local cache when it starts and every
+// chatListReloadMinutes (config, default 5; orchestrator.mjs). A load takes about a
+// quarter of a second. Chats keep Teams' order
+// (most recent activity first); chats seen unread while polling move to the top, as
+// they do in Teams.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './local-paths.mjs';
 import { chatKind } from './rules.mjs';
 
 export const CHATS_FILE = join(DATA_DIR, 'chats.json');
-const REQUEST_FILE = join(DATA_DIR, 'chats-refresh.request');
+
+/** How often the monitor reloads the list, in minutes (config chatListReloadMinutes). */
+export function chatListReloadMinutes(config) {
+  const minutes = Number(config?.chatListReloadMinutes);
+  return minutes > 0 ? minutes : 5;
+}
 
 export function readChatList() {
   try {
@@ -28,6 +33,8 @@ export function readChatList() {
 // The self-chat never alerts, so it is left out of the picker.
 const entry = ({ name, threadId }) => ({ id: threadId, name, kind: chatKind(threadId) });
 const keep = chat => chat.id && chat.name && chat.kind !== 'self';
+// The picker's chat list is one-on-one and group chats; meeting chats and channels are kept apart (otherChats).
+const listed = chat => chat.kind === 'dm' || chat.kind === 'group';
 
 function write(value) {
   mkdirSync(DATA_DIR, { recursive: true });
@@ -52,18 +59,12 @@ function peopleOf(chats, cached, me) {
   return [...people.values()];
 }
 
-/**
- * Replace the list with a full load from Teams: rows ([{ name, threadId }], in Teams'
- * order) and Teams' local cache ({ me, chats, people }, null if it couldn't be read,
- * keeping the previous one).
- */
-export function saveChatList(rows, cache = null) {
-  const chats = rows.map(entry).filter(keep);
-  const ids = new Set(chats.map(chat => chat.id));
-  const previous = readChatList() || {};
-  const me = cache?.me || previous.me || null;
-  const otherChats = (cache ? cache.chats.map(entry) : previous.otherChats || []).filter(chat => keep(chat) && !ids.has(chat.id));
-  const people = peopleOf(chats, cache ? cache.people : previous.people || [], me);
+/** Replace the list with a load of Teams' local cache: { me, chats: [{ name, threadId }] (most recent first), people }. */
+export function saveChatList(cache) {
+  const all = cache.chats.map(entry).filter(keep);
+  const chats = all.filter(listed), otherChats = all.filter(chat => !listed(chat));
+  const me = cache.me || readChatList()?.me || null;
+  const people = peopleOf(chats, cache.people || [], me);
   write({ loadedAt: new Date().toISOString(), me, chats, otherChats, people });
   return { chats: chats.length, otherChats: otherChats.length, people: people.length };
 }
@@ -75,17 +76,8 @@ export function rememberChats(rows) {
   const seen = rows.map(entry).filter(keep);
   const ids = new Set(seen.map(chat => chat.id));
   // Meeting chats and channels stay with the other chats, moved to their top.
-  const listed = chat => chat.kind === 'dm' || chat.kind === 'group';
   const chats = [...seen.filter(listed), ...list.chats.filter(chat => !ids.has(chat.id))];
   const otherChats = [...seen.filter(chat => !listed(chat)), ...(list.otherChats || []).filter(chat => !ids.has(chat.id))];
   const key = value => JSON.stringify(value.map(chat => [chat.id, chat.name]));
   if (key(chats) !== key(list.chats) || key(otherChats) !== key(list.otherChats || [])) write({ ...list, chats, otherChats });
 }
-
-export function requestChatList() {
-  mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(REQUEST_FILE, new Date().toISOString() + '\n');
-}
-export const chatListRequested = () => existsSync(REQUEST_FILE);
-// Also how a reload is cancelled: the loader stops once the request is gone.
-export const clearChatListRequest = () => rmSync(REQUEST_FILE, { force: true });

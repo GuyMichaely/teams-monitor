@@ -7,7 +7,7 @@
 
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import { DATA_DIR, ROOT } from "./local-paths.mjs";
@@ -26,7 +26,7 @@ import { TUNNEL_CONFIG, TUNNEL_TOKEN_ENV, tunnelConfigText } from "./tunnel-conf
 import { DASHBOARD_PAGE, DOWNLOAD_PAGE } from "./dashboard-page.mjs";
 import { bindNames, MAX_DELAY_SECONDS, matchPolicies, messageFacts, policiesOf, validatePolicies, withCurrentChatNames } from "./policies.mjs";
 import { normalize } from "./rules.mjs";
-import { chatListRequested, clearChatListRequest, readChatList, requestChatList } from "./chat-list.mjs";
+import { CHATS_FILE, chatListReloadMinutes, readChatList } from "./chat-list.mjs";
 import { agentRoute, agentSummary } from "./agent/gui-routes.mjs";
 
 const STOP_FILE = join(DATA_DIR, "STOP");
@@ -298,8 +298,9 @@ async function overview() {
   ]);
   return {
     orchestrator, poll, stopRequested: existsSync(STOP_FILE),
-    // Polling waits while the monitor loads the chat list.
-    chatListLoading: orchestrator.running && chatListRequested(),
+    // When the chat list last changed (the monitor reloads it every chatListReloadMinutes): the dashboard rereads it then.
+    chatListChangedAt: (() => { try { return statSync(CHATS_FILE).mtimeMs; } catch { return null; } })(),
+    chatListReloadMinutes: chatListReloadMinutes(config),
     pollIntervalMs: config.pollIntervalMs || 15000,
     monitorDownMinutes: monitorDownMinutes(config),
     delivery: { ...deliveryPolicy(config), phonesConnected: alertClients.size,
@@ -401,19 +402,7 @@ async function route(req, res, url, { token, config }) {
   }
   if (method === "GET" && path === "/api/chats") {
     const { me: _me, ...list } = readChatList() || { loadedAt: null, chats: [] };
-    return sendJson(res, 200, { otherChats: [], people: [], ...list, requested: chatListRequested() });
-  }
-  if (method === "POST" && path === "/api/chats/refresh") {
-    const status = await orchestratorStatus((await loadConfig()).pollIntervalMs);
-    if (!status.running) throw httpError(409, "Start the monitor first: it loads the chat list from Teams.");
-    requestChatList();
-    return sendJson(res, 200, { ok: true });
-  }
-  if (method === "POST" && path === "/api/chats/cancel") {
-    // The monitor stops loading once the request is gone and keeps the old list.
-    const wasLoading = chatListRequested();
-    clearChatListRequest();
-    return sendJson(res, 200, { ok: true, cancelled: wasLoading });
+    return sendJson(res, 200, { otherChats: [], people: [], ...list });
   }
 
   if (method === "POST" && path === "/api/fcm/register") {

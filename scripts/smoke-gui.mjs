@@ -9,7 +9,7 @@ import { EVENTS_DIR, logEvent, startEventSession } from '../src/state.mjs';
 import { FCM_REGISTRATION_FILE } from '../src/fcm-registration.mjs';
 import { DASHBOARD_PAGE } from '../src/dashboard-page.mjs';
 import { CONFIG_FILE } from '../src/local-paths.mjs';
-import { requestChatList, saveChatList } from '../src/chat-list.mjs';
+import { saveChatList } from '../src/chat-list.mjs';
 
 process.env.GUI_SMOKE_TOKEN = 'gui-token';
 const config = await loadConfig();
@@ -116,10 +116,10 @@ try {
   assert.equal(invalid.status, 400);
   assert.equal(invalid.body.error, 'Policy 1 (X): line 1, col 19: invalid regex: missing )');
   assert.equal(await readFile(CONFIG_FILE, 'utf8'), before, 'an invalid save leaves the config alone');
-  // As the monitor saves it: Teams' chat list and its cache (people with user IDs, my ID).
+  // As the monitor saves it from Teams' cache: chats, people with user IDs, my ID.
   const ME_GUID = '11111111-1111-1111-1111-111111111111', DANA_GUID = '22222222-2222-2222-2222-222222222222';
   const DANA_DM = `19:${ME_GUID}_${DANA_GUID}@unq.gbl.spaces`, DANA_ID = '8:orgid:' + DANA_GUID;
-  saveChatList([{ name: 'Dana Cohen', threadId: DANA_DM }], { me: '8:orgid:' + ME_GUID,
+  saveChatList({ me: '8:orgid:' + ME_GUID,
     chats: [{ name: 'Standup', threadId: '19:meeting_x@thread.v2' }, { name: 'Dana Cohen', threadId: DANA_DM }], people: [{ id: '8:orgid:alex', name: 'Alex Smith' }] });
   const mine = [{ id: 'later', name: 'Later', delaySeconds: 90, when: 'is_group && !contains("lunch")' },
     { id: 'dana', name: 'Dana', delaySeconds: 30, when: 'mentions("Dana Cohen")' }];
@@ -135,19 +135,14 @@ try {
   assert.equal((await json('/api/policies/try', 'POST', { policies: [{ id: 'm', name: 'M', delaySeconds: 0, when: 'mentions(me)' }], sample: { text: 'hi', mentions: 'me' } })).body.delaySeconds, 0);
   assert.equal((await json('/api/policies/try', 'POST', { policies: 'nope', sample: {} })).status, 400);
 
-  // The chat list comes from the monitor; asking for a reload needs a running monitor.
+  // The chat list comes from the monitor, which reloads it on its own; the overview says when it last changed.
   const chats = (await json('/api/chats')).body;
-  assert.deepEqual({ ...chats, loadedAt: typeof chats.loadedAt }, { loadedAt: 'string', requested: false,
+  assert.deepEqual({ ...chats, loadedAt: typeof chats.loadedAt }, { loadedAt: 'string',
     chats: [{ id: DANA_DM, name: 'Dana Cohen', kind: 'dm' }], otherChats: [{ id: '19:meeting_x@thread.v2', name: 'Standup', kind: 'meeting' }],
     people: [{ id: DANA_ID, name: 'Dana Cohen' }, { id: '8:orgid:alex', name: 'Alex Smith' }] }, 'DM contacts first, then people from Teams\' cache; my own ID stays on the PC');
-  assert.equal((await json('/api/chats/refresh', 'POST')).status, 409);
-  // Cancelling deletes the request the monitor is working on; the list itself is untouched.
-  requestChatList();
-  assert.equal((await json('/api/chats')).body.requested, true);
-  assert.equal((await json('/api/overview')).body.chatListLoading, false, 'polling only pauses while a monitor is running');
-  assert.deepEqual((await json('/api/chats/cancel', 'POST')).body, { ok: true, cancelled: true });
-  assert.equal((await json('/api/chats')).body.requested, false);
-  assert.deepEqual((await json('/api/chats/cancel', 'POST')).body, { ok: true, cancelled: false });
+  assert.equal(typeof (await json('/api/overview')).body.chatListChangedAt, 'number');
+  assert.equal((await json('/api/overview')).body.chatListReloadMinutes, 5, 'reloaded every 5 minutes by default');
+  assert.equal((await json('/api/chats/refresh', 'POST')).status, 404, 'no manual reload');
 
   assert.equal((await json('/api/unknown')).status, 404);
   console.log('GUI: auth, overview, newest-first events, FID registration ordering, control sync, settings, alert ingress, test alert, policies and chat list passed.');
