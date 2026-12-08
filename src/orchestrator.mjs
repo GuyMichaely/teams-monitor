@@ -17,12 +17,14 @@ import { cancelAllRequests } from './agent/requests.mjs';
 import { cancelAllTimers } from './agent/timers.mjs';
 import { STATUS_FILE as AGENT_STATUS_FILE } from './agent/paths.mjs';
 import { createPoll } from './poll-status.mjs';
-import { isSelf } from './rules.mjs';
+import { chatKind, isSelf } from './rules.mjs';
 import { matchPolicies, messageFacts, policiesOf } from './policies.mjs';
 import { cancelOrphanedAlerts, cancelPendingAlerts, scheduleAlert } from './delayed-alerts.mjs';
 import { chatListReloadMinutes, readChatList, rememberChats, saveChatList } from './chat-list.mjs';
 import { sendAgentAlert, sendAlert } from './alerts.mjs';
 import { agentSettings } from './agent/settings.mjs';
+import { EMOJI } from './agent/format.mjs';
+import { monitorMessage } from './teams-messages.mjs';
 import { applyDueStatus } from './status-schedule.mjs';
 
 const STOP_FILE = join(DATA_DIR, 'STOP'), HEARTBEAT_FILE = join(DATA_DIR, 'heartbeat.json');
@@ -77,6 +79,48 @@ export async function teamsIO() {
 const OVERLAP_MS = 60_000;
 // A chat list load that failed is tried again after a minute.
 const CHAT_LIST_RETRY_MS = 60_000;
+// Reactions: Teams files a reaction a moment after it is made, so a poll also looks at
+// reactions this much older than the feed version it read up to; the ones already
+// handled are remembered for an hour.
+const REACTION_OVERLAP_MS = 60_000, REACTION_MEMORY_MS = 3600_000;
+let reactionError = null; // the last failed feed read, logged once until it changes
+
+/**
+ * Reactions others made to my messages since the last poll, for the agent (the policies
+ * have no reaction conditions). In policies mode the feed is only skipped forward, so
+ * switching to the agent doesn't replay old reactions.
+ */
+async function newReactions({ state, io, agent, startMs, meId }) {
+  if (!io.reactions) return [];
+  const since = Math.max(state.feedVersion || 0, startMs);
+  if (!agent) { state.feedVersion = Math.max(since, io.feedVersion?.() || 0); return []; }
+  let found;
+  try { found = await io.reactions(since); reactionError = null; }
+  catch (error) {
+    if (errorText(error) !== reactionError) logEvent({ kind: 'error', error: `Could not read reactions to your messages: ${errorText(error)}` });
+    reactionError = errorText(error);
+    return [];
+  }
+  const handled = state.reactionsHandled ||= {};
+  const items = [];
+  const people = new Map((readChatList()?.people || []).map(person => [person.id, person.name]));
+  for (const { chat, raw, reactions, names = {} } of found.messages) {
+    const message = monitorMessage(raw);
+    for (const reaction of reactions) {
+      const key = `${chat.id}/${raw.id}/${reaction.by}/${reaction.key}/${reaction.time}`;
+      if (reaction.by === meId || handled[key] || reaction.time < Math.max(since - REACTION_OVERLAP_MS, startMs)) continue;
+      handled[key] = reaction.time;
+      const by = { id: reaction.by, name: people.get(reaction.by) || names[reaction.by] || null };
+      const kind = chatKind(chat.id);
+      items.push({ kind: 'reaction', chat: { id: chat.id, name: chat.name, kind }, raw, reaction: { key: reaction.key, by, time: new Date(reaction.time).toISOString() }, at: reaction.time });
+      logEvent({ kind: 'reaction', chat: chat.name, chatKind: kind, author: by.name || by.id, emoji: EMOJI[reaction.key] || reaction.key,
+        text: String(message?.text || '').slice(0, 1000), time: new Date(reaction.time).toISOString(), agent: true });
+    }
+  }
+  for (const [key, time] of Object.entries(handled)) if (time < Date.now() - REACTION_MEMORY_MS) delete handled[key];
+  state.feedVersion = Math.max(since, found.version);
+  return items.sort((a, b) => a.at - b.at);
+}
 
 /**
  * One pass over the chats with unread messages. Only messages past what I have read and
@@ -85,7 +129,8 @@ const CHAT_LIST_RETRY_MS = 60_000;
  * does not replay the unread backlog.
  *
  * In agent mode (agent given), new messages from other people go to the agent instead
- * of the policies: agent.enqueue(items) once per poll.
+ * of the policies, with reactions others made to my messages: agent.enqueue(items) once
+ * per poll.
  */
 export async function pollOnce({ config, state, startedAt, io, deliver = sendAlert, poll, agent = null }) {
   const me = config.alerts?.mentionNames || [];
@@ -158,6 +203,7 @@ export async function pollOnce({ config, state, startedAt, io, deliver = sendAle
       logEvent(event);
     }
   }
+  forAgent.push(...await newReactions({ state, io, agent, startMs, meId }));
   state.lastPollAt = started;
   await saveState(state);
   if (agent && forAgent.length) agent.enqueue(forAgent);

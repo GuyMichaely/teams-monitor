@@ -200,13 +200,32 @@ delete config.agent.permissionSets;
 sessions[8].emit({ type: 'result', ok: true }); sessions[8].emit({ type: 'state', state: 'idle' });
 await until(() => ended('agent_session_ended') === 3);
 
+// ---- 7b. reactions to my messages: who reacted with what, and the message as it is now -----------------------------------------
+const reaction = (id, key, by, { chat = DM, ago = 500 } = {}) => {
+  const raw = { id, conversationId: chat, messagetype: 'RichText/Html', content: '<p>right, your understanding is correct</p>', originalarrivaltime: new Date(clock - 60_000).toISOString(),
+    from: ME, imdisplayname: 'Guy Michaely', properties: { emotions: [{ key, users: [{ mri: by, time: String(clock - ago) }] }] } };
+  return { kind: 'reaction', chat: { id: chat, name: chats.get(chat).name, kind: chats.get(chat).kind }, raw, reaction: { key, by: { id: by, name: null }, time: new Date(clock - ago).toISOString() }, at: clock - ago };
+};
+runner.enqueue([reaction('550', 'like', DANA)]);
+await until(() => sessions.length === 10);
+const reactionPrompt = sessions[9].options.firstMessage;
+assert.match(reactionPrompt, /New Teams activity \(1 reaction to your messages in 1 chat\)/);
+assert.match(reactionPrompt, /New reaction to your message 550:\n- Dana Cohen \(8:orgid:dana\) reacted 👍 at /, 'who reacted, by name and ID');
+assert.match(reactionPrompt, /The message now:\n\{"id":"550".*"text":"right, your understanding is correct".*"reactions":\[\{"emoji":"👍","by":\["Dana Cohen"\]\}\]/);
+assert.doesNotMatch(reactionPrompt, /\nNew:\n/, 'no new messages section for reactions alone');
+assert.match(sessions[9].options.systemAppend, /Reactions other people add to the user's messages reach you too/);
+sessions[9].emit({ type: 'result', ok: true }); sessions[9].emit({ type: 'state', state: 'idle' });
+await until(() => ended('agent_session_ended') === 4);
+
 // ---- 8. switching to policies: unfinished messages go to the policies; timers are handed over --------------------------------
 runner.timers.schedule({ in: '2h', note: 'Follow up tomorrow' });
-runner.enqueue([item('601', 'Last one')]);
-await until(() => sessions.length === 10);
+runner.enqueue([item('601', 'Last one'), reaction('602', 'heart', DANA)]);
+await until(() => sessions.length === 11);
+assert.match(sessions[10].options.firstMessage, /New Teams activity \(1 message and 1 reaction to your messages in 1 chat\)[\s\S]*New:\n.*Last one[\s\S]*reacted ❤️/);
 const beforeSwitch = policyAlerts.length;
 await runner.deactivate('Switched to policies');
-assert.ok(sessions[9].killed);
+assert.ok(sessions[10].killed);
+assert.ok(events.some(e => e.kind === 'agent_fallback' && e.emoji === '❤️' && /no reaction conditions/.test(e.result)), 'a reaction has no policy fallback: logged, not alerted');
 await until(() => policyAlerts.length === beforeSwitch + 1);
 assert.equal(policyAlerts.at(-1).text, 'Last one');
 assert.equal(readTimers().length, 0);
@@ -252,5 +271,5 @@ result = await call('schedule', { in: '30m', note: 'check back', chat: DM });
 assert.equal(JSON.parse(result.content[0].text).id.length, 8);
 assert.match((await call('schedule', { note: 'no time' })).content[0].text, /either at/);
 
-console.log('agent runner: sessions, mid-session messages, failure with retry and policy fallback, usage pause, stuck detection, timers, the permission hook, switching to policies and the tools passed.');
+console.log('agent runner: sessions, mid-session messages, failure with retry and policy fallback, usage pause, stuck detection, timers, the permission hook, reactions, switching to policies and the tools passed.');
 process.exit(0);

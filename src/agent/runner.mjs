@@ -1,7 +1,8 @@
 // The agent runner (round 1), inside the monitor process. The harness is a child
 // process that lives only during a work session.
 //
-// - New messages from a poll start a work session, or are fed into the running one.
+// - New messages from a poll start a work session, or are fed into the running one;
+//   so do reactions others made to my messages.
 // - A session lasts while there is work; the next batch starts a fresh one.
 // - Timers wake the agent the same way.
 // - Stuck detection: a tool may run nudge/steer/stop minutes; waiting for the API or
@@ -28,6 +29,8 @@ import { createTimers, cancelAllTimers } from './timers.mjs';
 import { askUser, cancelAllRequests } from './requests.mjs';
 import { batchText, sessionIntro, systemPrompt, timerText } from './prompt.mjs';
 import { chatLabel } from './teams-ops.mjs';
+import { EMOJI } from './format.mjs';
+import { monitorMessage } from '../teams-messages.mjs';
 
 const USAGE_FILE = join(AGENT_DIR, 'usage.json');
 const RETRY_DELAY_MS = 60_000, MAX_ATTEMPTS = 3, IDLE_GRACE_MS = 1500;
@@ -77,6 +80,11 @@ export function createRunner(deps) {
   function scheduleFallback(item, reason) {
     if (item.fallback) return;
     item.fallback = { reason };
+    if (item.kind === 'reaction') {
+      log({ kind: 'agent_fallback', chat: item.chat.name, author: item.reaction.by.name || item.reaction.by.id, emoji: EMOJI[item.reaction.key] || item.reaction.key,
+        text: String(monitorMessage(item.raw)?.text || '').slice(0, 1000), reason, result: 'The policies have no reaction conditions, so no alert' });
+      return;
+    }
     const config = getConfig();
     const { matched, delaySeconds } = matchPolicies(policiesOf(config), item.facts);
     const names = matched.map(policy => policy.name);
@@ -168,20 +176,32 @@ export function createRunner(deps) {
     const blocks = [];
     for (const { chat, items: chatItems } of byChat.values()) {
       const fresh = [];
-      for (const item of chatItems) {
+      for (const item of chatItems.filter(item => item.kind !== 'reaction')) {
         try { fresh.push(await ops.agentMessage(await ops.rawMessage(chat.id, item.message.id), chat.id)); }
-        catch { fresh.push(domMessage(item)); } // not in the cache yet: what the monitor read on screen
+        catch { fresh.push(domMessage(item)); } // not in the cache yet: what the monitor read from Teams
       }
       fresh.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+      // Reactions to my messages: each message once, as Teams has it now (with all its
+      // reactions), and who just reacted with what.
+      const reacted = new Map();
+      for (const item of chatItems.filter(item => item.kind === 'reaction')) {
+        const id = String(item.raw.id);
+        if (!reacted.has(id)) reacted.set(id, { message: await ops.agentMessage(item.raw, chat.id), by: [] });
+        const name = item.reaction.by.name || await ops.nameOf(item.reaction.by.id).catch(() => null);
+        reacted.get(id).by.push({ id: item.reaction.by.id, name: name || item.reaction.by.id, emoji: EMOJI[item.reaction.key] || item.reaction.key, time: item.reaction.time });
+      }
+      const reactions = [...reacted.values()].sort((a, b) => Date.parse(a.message.time) - Date.parse(b.message.time));
+      // Earlier messages lead up to the first new or reacted-to message.
       let earlier = [];
-      const count = settings().earlierMessages;
+      const count = settings().earlierMessages, shown = [...fresh, ...reactions.map(r => r.message)];
       if (count > 0) {
         try {
-          const ids = new Set(fresh.map(m => String(m.id)));
-          earlier = (await ops.readChat({ chat: chat.id, before: fresh[0]?.time, limit: count + fresh.length, cacheOnly: true })).messages.filter(m => !ids.has(String(m.id))).slice(-count);
+          const ids = new Set(shown.map(m => String(m.id)));
+          const first = shown.map(m => m.time).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+          earlier = (await ops.readChat({ chat: chat.id, before: first, limit: count + shown.length, cacheOnly: true })).messages.filter(m => !ids.has(String(m.id))).slice(-count);
         } catch { earlier = []; }
       }
-      blocks.push({ chat: { ...chat, label: chatLabel(chat.kind) }, earlier, fresh });
+      blocks.push({ chat: { ...chat, label: chatLabel(chat.kind) }, earlier, fresh, reactions });
     }
     return blocks;
   }

@@ -454,6 +454,7 @@ const listed = messages => (messages || []).map(m => m.author + " in " + m.chat 
 
 function eventHtml(e) {
   if (e.kind === "message") return messageHtml(e, e.time || e.at, e.agent ? '<div class="result muted">Given to the agent</div>' : alertResult(e.alert, "Alerted"));
+  if (e.kind === "reaction") return messageHtml({ ...e, text: "Reacted " + e.emoji + " to your message: " + e.text }, e.time || e.at, '<div class="result muted">Given to the agent</div>');
   if (e.kind === "alert") return messageHtml({ ...e, policies: [...(e.policies || []), ...(e.agentFailed ? ["agent failed"] : [])] }, e.at, alertResult(e.alert, e.agentFailed ? "Policy alert sent (the agent failed)" : "Delayed alert sent"));
   if (e.kind === "alert_cancelled") return messageHtml(e, e.at, '<div class="result muted">Delayed alert cancelled · ' + escapeHtml(e.reason || "") + "</div>");
   if (e.kind === "agent_alert") return agentHtml(e, (e.alarm ? "Alarm: " : "Notification: ") + e.title, e.summary + (e.messages?.length ? "\n" + listed(e.messages) : ""),
@@ -463,7 +464,7 @@ function eventHtml(e) {
     (e.summary || "") + (e.error ? "\n" + e.error : ""), [e.dryRun ? chip("dry run") : ""], e.error ? "error" : "system");
   if (e.kind === "agent_approval") return agentHtml(e, "approval for " + e.tool + ": " + ({ approved: "approved", denied: "denied", expired: "no answer (denied)", cancelled: "cancelled" }[e.decision] || e.decision), e.summary || "");
   if (e.kind === "agent_question") return agentHtml(e, "asked: " + (e.question || ""), e.status === "answered" ? "Answer: " + e.answer : e.status === "expired" ? "No answer" : "Cancelled");
-  if (e.kind === "agent_fallback") return agentHtml(e, "couldn't handle a message from " + e.author + " in " + e.chat + (e.sendAt ? ": the policies alert " + when(e.sendAt) : ": " + (e.result || "")),
+  if (e.kind === "agent_fallback") return agentHtml(e, "couldn't handle " + (e.emoji ? "a reaction (" + e.emoji + ")" : "a message") + " from " + e.author + " in " + e.chat + (e.sendAt ? ": the policies alert " + when(e.sendAt) : ": " + (e.result || "")),
     e.reason || "", e.policies?.length ? e.policies.map(p => chip(p, "policy-chip")) : [], "error");
   if (e.kind === "agent_session_failed") return agentHtml(e, "session failed" + (e.willRetry ? ", retrying in a minute" : ""), e.error || "", [], "error");
   if (e.kind === "agent_stuck") return agentHtml(e, e.action + " after " + e.tool + " ran " + e.minutes + " min", "", [], "error");

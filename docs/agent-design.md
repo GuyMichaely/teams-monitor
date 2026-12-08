@@ -251,6 +251,7 @@ The phone's failure alarms and Events screen, and the PC's `monitor_down` event,
 ### What wakes the agent
 
 - **New messages from the poll, and the agent's own timers (user).**
+- **Reactions other people add to the user's messages (user, December 8, 2026).** The agent gets who reacted with what and the message as it is now; removals aren't reported. See AGENTS.md for how the monitor finds them.
 - **Not the user's own activity (user),** such as reading or replying. The system usually runs while the user is away.
 - **No scheduled digest for now.**
 

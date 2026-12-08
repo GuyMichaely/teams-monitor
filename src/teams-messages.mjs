@@ -20,6 +20,32 @@ export const isWatchedChat = id => /^19:[^@]+@(thread\.(v2|tacv2|skype)|unq\.gbl
 // (General) is the team's own thread, named only after the team.
 export const channelName = (team, channel) => [team, channel].filter(Boolean).join(' > ');
 
+// My activity feed: Teams' list behind the Activity bell (reactions, mentions, replies,
+// calendar), a chat of its own. Reactions to my messages come from here (agent mode).
+export const FEED = '48:notifications';
+
+/**
+ * The message a feed entry says got a reaction from someone else: { chatId, messageId,
+ * by: { id, name } } (by: the latest to react), or null for any other entry. Recorded December 8, 2026: an entry's
+ * properties.activity is { activityType: "reactionInChat", sourceThreadId,
+ * sourceMessageId, ... }. Teams keeps one entry per message for all its reactions and
+ * updates it in place (same ID, newer version), so the entry says which message, and
+ * the message itself (reactionsOf) says who reacted with what, and when.
+ */
+export function feedReaction(raw) {
+  let activity = raw?.properties?.activity;
+  if (typeof activity === 'string') { try { activity = JSON.parse(activity); } catch { return null; } }
+  if (activity?.activityType !== 'reactionInChat' || !isWatchedChat(activity.sourceThreadId) || !activity.sourceMessageId) return null;
+  return { chatId: activity.sourceThreadId, messageId: String(activity.sourceMessageId),
+    by: { id: activity.sourceUserId || null, name: activity.sourceUserImDisplayName || null } };
+}
+
+/** A message's reactions as [{ key, by, time }] (by: Teams user ID, time: ms); removed ones aren't listed. */
+export function reactionsOf(raw) {
+  return rawFields(raw).emotions.flatMap(e => e?.key && Array.isArray(e.users)
+    ? e.users.filter(u => u?.mri).map(u => ({ key: e.key, by: u.mri, time: Number(u.time) || 0 })) : []);
+}
+
 // Calls, recordings and member changes: nobody wrote them.
 const NOT_WRITTEN = /^(ThreadActivity|Event)\/|^RichText\/Media_Call/;
 

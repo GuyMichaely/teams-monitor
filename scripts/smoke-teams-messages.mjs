@@ -2,7 +2,7 @@
 // message as the policies see it (shapes recorded on December 7, 2026).
 import './smoke-env.mjs';
 import assert from 'node:assert/strict';
-import { channelName, chatState, isWatchedChat, monitorMessage, chatName, unreadChats, watchedChats } from '../src/teams-messages.mjs';
+import { channelName, chatState, feedReaction, isWatchedChat, monitorMessage, chatName, reactionsOf, unreadChats, watchedChats } from '../src/teams-messages.mjs';
 import { createTeamsApi } from '../src/teams-api.mjs';
 
 const ME = '8:orgid:me', DANA = '8:orgid:dana', BOB = '8:orgid:bob';
@@ -111,4 +111,35 @@ assert.deepEqual(watchedChats(list, ME).map(chat => [chat.threadId, chat.unread]
   assert.deepEqual([read[0].id, read.at(-1).id], [String(after + 1), String(ids.at(-1))], 'oldest first, from just after the cursor');
   assert.equal(pages, 6, 'stops at the page that reaches the cursor, not the chat\'s start');
 }
-console.log('Teams messages: unread chats by read state (chats, meetings and channels; not feeds or my own), messages with split-name mentions, files, cards, skipped system messages, renamed group names and reading past 200 new messages passed.');
+// ---- reactions to my messages, from my activity feed (shapes recorded December 8, 2026) -------------------
+{
+  const entry = (id, version, activity) => ({ id: String(id), version: String(version), messagetype: 'Text', content: '', properties: { activity: JSON.stringify(activity) } });
+  const like = entry(1796749113793, 1796749197105, { activityType: 'reactionInChat', activitySubtype: 'surprised', sourceThreadId: '19:a_b@unq.gbl.spaces', sourceMessageId: 1796749112265,
+    sourceUserId: DANA, sourceUserImDisplayName: 'Dana Levi', count: '1', activityContext: { heart: '1', laugh: '1', surprised: '1' } });
+  assert.deepEqual(feedReaction(like), { chatId: '19:a_b@unq.gbl.spaces', messageId: '1796749112265', by: { id: DANA, name: 'Dana Levi' } });
+  assert.equal(feedReaction({ ...like, properties: { activity: JSON.parse(like.properties.activity) } }).messageId, '1796749112265', 'an object as well as JSON text');
+  assert.equal(feedReaction(entry(1, 1, { activityType: 'mentionInChat', sourceThreadId: '19:a_b@unq.gbl.spaces', sourceMessageId: 5 })), null, 'only reactions');
+  assert.equal(feedReaction(entry(1, 1, { activityType: 'reactionInChat', sourceThreadId: '48:notes', sourceMessageId: 5 })), null, 'only watched chats');
+  // The message lists every reaction with who and when; a removed one has no users left.
+  const message = { id: '1796749112265', properties: { emotions: [{ key: 'like', users: [] }, { key: 'heart', users: [{ mri: BOB, time: 1796749120908, value: '1' }] },
+    { key: 'laugh', users: [{ mri: DANA, time: 1796749178792 }, { mri: BOB, time: 1796749179000 }] }] } };
+  assert.deepEqual(reactionsOf(message), [{ key: 'heart', by: BOB, time: 1796749120908 }, { key: 'laugh', by: DANA, time: 1796749178792 }, { key: 'laugh', by: BOB, time: 1796749179000 }]);
+  assert.deepEqual(reactionsOf({ id: '1', properties: { emotions: JSON.stringify(message.properties.emotions) } }).length, 3, 'emotions as JSON text');
+  // The feed is read by version: an entry updated in place keeps its old ID.
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    sent.push(url);
+    const body = url.includes('48%3Anotifications/messages?') ? { messages: [like, entry(1796749300000, 1796749300000, { activityType: 'mentionInChat' })] } : { id: '1796749112265', properties: message.properties };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  try {
+    const api = createTeamsApi({ auth: { get: () => ({ token: 't', base: 'https://teams.cloud.microsoft/api/chatsvc/amer', headers: {} }) } });
+    const entries = await api.feedAfter(1796749190000);
+    assert.deepEqual(entries.map(e => e.id), ['1796749113793', '1796749300000'], 'the updated entry is found by its version');
+    assert.match(sent[0], /\/v1\/users\/ME\/conversations\/48%3Anotifications\/messages\?view=msnp24Equivalent&pageSize=50&startTime=1796749190001$/);
+    assert.equal((await api.message('19:a_b@unq.gbl.spaces', '1796749112265')).id, '1796749112265');
+    assert.match(sent[1], /\/conversations\/19%3Aa_b%40unq\.gbl\.spaces\/messages\/1796749112265\?view=msnp24Equivalent$/);
+  } finally { globalThis.fetch = realFetch; }
+}
+console.log('Teams messages: unread chats by read state (chats, meetings and channels; not feeds or my own), messages with split-name mentions, files, cards, skipped system messages, renamed group names, reading past 200 new messages and reactions from the activity feed passed.');

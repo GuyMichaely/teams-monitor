@@ -94,6 +94,28 @@ export function createTeamsApi({ auth, timeoutMs = 30_000 }) {
     },
 
     /**
+     * Feed entries (FEED in teams-messages.mjs) added or updated after a version (ms):
+     * Teams updates an entry in place, and startTime picks entries by version, not ID.
+     */
+    async feedAfter(version) {
+      const after = Number(version), entries = [];
+      let link = null;
+      for (let pages = 0; pages < 5; pages++) {
+        const page = await this.messagesPage('48:notifications', { link, startTime: after + 1 });
+        const newer = page.messages.filter(m => Number(m.version || m.id) > after);
+        entries.push(...newer);
+        link = newer.length && newer.length === page.messages.length ? page.older : null;
+        if (!link) break;
+      }
+      return entries;
+    },
+
+    /** One message as Teams stores it now (current reactions and edits). */
+    async message(chatId, messageId) {
+      return (await chat('GET', `${conv(chatId)}/messages/${enc(messageId)}?view=msnp24Equivalent`)).value;
+    },
+
+    /**
      * My chats updated since a time in ms (a new message, my read state, a rename), as
      * Teams' chat list records them: { id, lastMessage, properties.consumptionhorizon, ... }.
      * The monitor asks for the few since its last poll, not all of them (600 KB).

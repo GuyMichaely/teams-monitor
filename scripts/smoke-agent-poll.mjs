@@ -36,6 +36,37 @@ assert.equal(delivered.length, 0, 'the policies don\'t alert in agent mode');
 const messageEvents = readEvents().filter(e => e.kind === 'message');
 assert.ok(messageEvents.filter(e => e.agent).length === 2 && messageEvents.find(e => e.text === 'my reply' && !e.agent), 'my own messages are logged but never given to the agent');
 
+// ---- reactions to my messages: others' new ones go to the agent once; the policies skip them ----------------
+{
+  const ME_ID = '8:orgid:me', DANA = '8:orgid:dana';
+  const raw = { id: id(-30_000), conversationId: GROUP, messagetype: 'RichText/Html', content: '<p>right, understood</p>', from: ME_ID, imdisplayname: 'Guy Michaely', originalarrivaltime: at(-30_000),
+    properties: { emotions: [
+      { key: 'like', users: [{ mri: DANA, time: id(-2000) }] },
+      { key: 'heart', users: [{ mri: ME_ID, time: id(-1500) }] },                                  // mine
+      { key: 'laugh', users: [{ mri: DANA, time: String(Date.parse(startedAt) - 3600_000) }] },  // before the monitor started
+    ] } };
+  const { reactionsOf } = await import('../src/teams-messages.mjs');
+  let reads = 0, version = Date.now();
+  const reacting = { ...io, changed: async () => [], me: () => ME_ID, feedVersion: () => version,
+    reactions: async after => { reads++; return { version, messages: after < version ? [{ chat: { id: GROUP, name: 'Team' }, raw, reactions: reactionsOf(raw) }] : [] }; } };
+  const state = await loadState();
+  enqueued.length = 0;
+  await pollOnce({ config, state, startedAt, io: reacting, deliver, poll: createPoll(1000), agent });
+  assert.deepEqual(enqueued.map(item => [item.kind, item.reaction.key, item.reaction.by.id, item.chat.id, item.chat.kind]), [['reaction', 'like', DANA, GROUP, 'group']],
+    'only others\' reactions made since the monitor started');
+  assert.equal(enqueued[0].raw.id, raw.id, 'with the message as Teams has it now');
+  assert.ok(readEvents().some(e => e.kind === 'reaction' && e.emoji === '👍' && e.text === 'right, understood' && e.agent));
+  assert.equal(state.feedVersion, version);
+  await pollOnce({ config, state, startedAt, io: reacting, deliver, poll: createPoll(1000), agent });
+  assert.equal(enqueued.length, 1, 'a reaction is given to the agent once');
+  // Policies mode: the feed isn't read, only skipped forward, so a later switch doesn't replay it.
+  version += 10_000;
+  await pollOnce({ config, state, startedAt, io: reacting, deliver, poll: createPoll(1000), agent: null });
+  assert.equal(reads, 2, 'no feed reads without the agent');
+  assert.equal(state.feedVersion, version);
+  assert.equal(delivered.length, 0, 'reactions never alert through the policies');
+}
+
 // ---- the mode switch: the agent starts with a poll and stops on the switch back ----------------------------
 writeFileSync(CONFIG_FILE, 'pollIntervalMs: 1000\nalerts:\n  transport: fcm\nagent:\n  mode: agent\n');
 let created = 0, stops = [];
@@ -60,5 +91,5 @@ assert.equal(stops.length, 2);
 assert.equal(stops[1][1], false, 'stopping the monitor is a deliberate stop, not a switch');
 assert.ok(readEvents().some(e => e.kind === 'agent_mode' && e.on === false));
 
-console.log('agent poll: messages go to the agent (not mine, not the self-chat), and the mode switch starts and stops the agent passed.');
+console.log('agent poll: messages go to the agent (not mine, not the self-chat), reactions to my messages go to it once (not mine, not in policies mode), and the mode switch starts and stops the agent passed.');
 process.exit(0);

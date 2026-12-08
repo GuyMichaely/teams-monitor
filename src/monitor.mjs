@@ -13,7 +13,7 @@ import { createTeamsAuth } from './teams-auth.mjs';
 import { createTeamsApi } from './teams-api.mjs';
 import { readChatList } from './chat-list.mjs';
 import { chatKind } from './rules.mjs';
-import { chatName, monitorMessage, watchedChats } from './teams-messages.mjs';
+import { FEED, chatName, feedReaction, monitorMessage, reactionsOf, watchedChats } from './teams-messages.mjs';
 import { logEvent } from './state.mjs';
 
 /**
@@ -23,6 +23,11 @@ import { logEvent } from './state.mjs';
  *                      [{ name, known, threadId, latestId, readUpTo, unread }]
  *                      (known: the name is Teams', not the newest author's or the ID)
  *   read(chat, after)  its messages after a message ID, oldest first (monitorMessage)
+ *   feedVersion()      the newest version of my activity feed the last changed() saw (ms)
+ *   reactions(after)   my messages whose reactions changed in feed entries newer than a
+ *                      feed version: { version, messages: [{ chat: { id, name }, raw,
+ *                      reactions: [{ key, by, time }], names: { userId: name } }] }, raw as
+ *                      Teams has it now, names as the feed gives them
  *   teamsCache()       readTeamsCache(): chats, people and my ID, for the dashboard's chat list
  *   setStatus(availability, until)  set my Teams status (null: back to automatic); resolves
  *                      with what Teams then shows: { availability, until }
@@ -32,6 +37,17 @@ export function createTeamsIO() {
   const auth = createTeamsAuth({ log: logEvent });
   auth.start();
   const api = createTeamsApi({ auth });
+  let feedVersion = 0;
+  // Names as the dashboard shows them; a chat it doesn't know yet (a new one-on-one or an
+  // unnamed group) is looked up in Teams' cache, which names chats as Teams does.
+  async function namesFor(chats) {
+    const list = readChatList();
+    const names = new Map([...(list?.chats || []), ...(list?.otherChats || [])].map(chat => [chat.id, chat.name]));
+    if (chats.some(chat => !names.has(chat.threadId) && (!chat.topic || chatKind(chat.threadId) === 'channel'))) {
+      try { for (const chat of (await readTeamsCache()).chats) names.set(chat.threadId, chat.name); } catch { /* fall back to what we have */ }
+    }
+    return names;
+  }
   return {
     auth, api,
     me: () => auth.me(),
@@ -39,15 +55,13 @@ export function createTeamsIO() {
       // The window is where the sign-in comes from: reopen it if it was closed (or say it needs a sign-in).
       await ensureTeams();
       const me = auth.me();
-      const chats = watchedChats(await api.conversations({ since }), me);
+      const conversations = await api.conversations({ since });
+      // The feed is listed when an entry is added or updated (an entry is updated in place).
+      const feed = conversations.find(c => c.id === FEED);
+      if (feed) feedVersion = Math.max(feedVersion, Number(feed.lastUpdatedMessageVersion || feed.lastMessage?.version) || 0);
+      const chats = watchedChats(conversations, me);
       if (!chats.length) return [];
-      // Names as the dashboard shows them; a chat it doesn't know yet (a new one-on-one or
-      // an unnamed group) is looked up in Teams' cache, which names chats as Teams does.
-      const list = readChatList();
-      const names = new Map([...(list?.chats || []), ...(list?.otherChats || [])].map(chat => [chat.id, chat.name]));
-      if (chats.some(chat => !names.has(chat.threadId) && (!chat.topic || chatKind(chat.threadId) === 'channel'))) {
-        try { for (const chat of (await readTeamsCache()).chats) names.set(chat.threadId, chat.name); } catch { /* fall back below */ }
-      }
+      const names = await namesFor(chats);
       return chats.map(chat => {
         const name = chatName(chat, names.get(chat.threadId));
         return { name: name || chat.latestAuthor || chat.threadId, known: !!name,
@@ -56,6 +70,26 @@ export function createTeamsIO() {
     },
     async read(chat, after) {
       return (await api.messagesAfter(chat.threadId, after)).map(monitorMessage).filter(Boolean);
+    },
+    feedVersion: () => feedVersion,
+    async reactions(after) {
+      if (feedVersion <= after) return { version: after, messages: [] };
+      const entries = await api.feedAfter(after);
+      const version = Math.max(after, ...entries.map(entry => Number(entry.version || entry.id) || 0));
+      const wanted = new Map(), feedNames = {};
+      for (const entry of entries) {
+        const target = feedReaction(entry);
+        if (!target) continue;
+        wanted.set(`${target.chatId}/${target.messageId}`, target);
+        if (target.by.id && target.by.name) feedNames[target.by.id] = target.by.name;
+      }
+      const names = wanted.size ? await namesFor([...wanted.values()].map(target => ({ threadId: target.chatId, topic: null }))) : new Map();
+      const messages = [];
+      for (const { chatId, messageId } of wanted.values()) {
+        const raw = await api.message(chatId, messageId);
+        messages.push({ chat: { id: chatId, name: names.get(chatId) || chatId }, raw, reactions: reactionsOf(raw), names: feedNames });
+      }
+      return { version, messages };
     },
     teamsCache: () => readTeamsCache(),
     async setStatus(availability, until) {
